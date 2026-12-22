@@ -48,6 +48,8 @@ and everything else works. It also needs a tick on the game's script thread, as 
 ## Order of work
 
 1. A still picture on a television: allocate, bind, sprite. This settles section 1 and needs the game.
+   Built, not yet run in the game: `research\dui-tv` (`--target x3cef-tv`). It borrows ViceHook's script thread and
+   object spawning, which x3CEF itself will not lean on.
 2. A page, by the slow way: two textures by turns, each new picture through the loader. A few pictures a second.
 3. The lock, for smooth pages. Settles the tiled order.
 4. The interface: make, remove, send, mouse and sound, as FiveM's `CREATE_DUI`, `SEND_DUI_MESSAGE`, `SEND_DUI_MOUSE_*`.

@@ -46,6 +46,16 @@ set_target_properties(x3cef-hello PROPERTIES MSVC_RUNTIME_LIBRARY MultiThreaded 
 add_custom_command(TARGET x3cef-hello POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/examples/hello/x3cef-hello-ui" "${CMAKE_BINARY_DIR}/example/x3cef-hello-ui")
 
+# Research, by name only: cmake --build build --config Release --target x3cef-tv
+add_library(x3cef-tv SHARED EXCLUDE_FROM_ALL research/dui-tv/tv.cpp)
+target_compile_features(x3cef-tv PRIVATE cxx_std_20)
+target_compile_options(x3cef-tv PRIVATE /W4 /permissive- /utf-8)
+target_compile_definitions(x3cef-tv PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
+target_link_libraries(x3cef-tv PRIVATE user32)
+set_target_properties(x3cef-tv PROPERTIES MSVC_RUNTIME_LIBRARY MultiThreaded RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tv$<0:>")
+add_custom_command(TARGET x3cef-tv POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/research/dui-tv/x3cef-tv.png" "${CMAKE_BINARY_DIR}/tv")
+
 # The whole path without the game, in a window of the tests' own that is never shown.
 enable_testing()
 add_executable(x3cef_test tests/x3cef_test.cpp)
