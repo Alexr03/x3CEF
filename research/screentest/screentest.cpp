@@ -5,8 +5,8 @@
 //               x3cef_screentest 2     the same with the other models
 //               x3cef_screentest https://strp.games   a web site on them (the first row, if there is none yet)
 //               x3cef_screentest turn  the row faces the other way
-//               x3cef_screentest light 150 4   the lamp in front of each: how strong, how far (0: none)
-//               x3cef_screentest glow  one of the game's own glowing panels in front of the player, with the page on it
+//               x3cef_screentest glow 100   one of the game's own glowing panels over each, with the page on it: how bright
+//               x3cef_screentest light 150 4   a lamp in front of each instead: how strong, how far (0: none)
 //               x3cef_screentest off   takes the page away (the televisions stay)
 // In front of one, E moves the camera to it and gives its page the keyboard and the mouse, until Esc.
 // Each step goes to x3cef-screentest.log before it is made.
@@ -39,9 +39,9 @@ constexpr std::uint64_t player_ped = 0x6471F11FF69D8A77, coords = 0x6C660BB25792
                         set_heading = 0xBA3B9AE430D463F9, freeze = 0x294E68AB82610485, request_model = 0x9DB903CF05D701C5, model_loaded = 0x622A2E49ED7C4747,
                         screens_of_model = 0xBB2B5BD41887D70D, size_of_model = 0x2FAB58182347222A, beside = 0x4F1ED7B7E7660CD7, set_visible = 0x37B27ED0E86B4B03,
                         make_camera = 0x15B993B9A8320786, drop_camera = 0x2802AEBAB1981F49, camera_on = 0x9EC7FF3778D6A435, use_cameras = 0x1B6BD1B0CCD7EE98, camera_at = 0x611B6219061182BE,
-                        camera_turn = 0xF52878E69C20597E, camera_angle = 0x77262BD6D89991A6, view_at = 0xF467A691A6ACDFDF, view_turn = 0xA7D6A859FDAD2D4A, view_angle = 0x311391AF095691A5, light = 0xF206D80B2D261FB3;
+                        camera_turn = 0xF52878E69C20597E, camera_angle = 0x77262BD6D89991A6, view_at = 0xF467A691A6ACDFDF, view_turn = 0xA7D6A859FDAD2D4A, view_angle = 0x311391AF095691A5, light = 0xF206D80B2D261FB3, rotate = 0x0121BBE16337CEB2, scale = 0xCC3E4B57B7CE42AB;
 constexpr std::uint64_t all[] = {player_ped, coords, heading, forward, set_heading, freeze, request_model, model_loaded, screens_of_model, size_of_model, beside, set_visible,
-                                 make_camera, drop_camera, camera_on, use_cameras, camera_at, camera_turn, camera_angle, view_at, view_turn, view_angle, light};
+                                 make_camera, drop_camera, camera_on, use_cameras, camera_at, camera_turn, camera_angle, view_at, view_turn, view_angle, light, rotate, scale};
 constexpr std::uint32_t scripted_camera = 0x19286A9; // joaat("default_scripted_camera")
 constexpr float pi = 3.14159265f; // headings and the camera's angles are radians in this game
 }
@@ -166,8 +166,8 @@ std::vector<Television> g_row;
 float g_facing = 0;
 
 // A television's material gives off no light of its own: after dark its page is as dark as the wall behind it. This is
-// a stand-in: a lamp in front of each, which lights the page.
-float g_strength = 150, g_reach = 4;
+// a stand-in: a lamp in front of each, which lights the page. It leaves a white spot on the glass.
+float g_strength = 0, g_reach = 4;
 void light_row()
 {
     if (g_strength <= 0)
@@ -182,7 +182,7 @@ void light_row()
 // give off light. This puts the page in place of the picture on one. Addresses are for build 1.0.2.1.
 namespace glow {
 constexpr const char* model = "le_screen_blank_16x9";
-constexpr std::uint32_t image_size = 0xB06D000, props = 0xABBE7C0 + 32, lookup = 0x3C2B660, set_texture = 0x4F66840, keep = 0xE9BE0;
+constexpr std::uint32_t image_size = 0xB06D000, props = 0xABBE7C0 + 32, lookup = 0x3C2B660, set_texture = 0x4F66840, set_number = 0x4F96890, keep = 0xE9BE0;
 constexpr std::uint32_t brightness = 0x5EEBED48, picture = 0xC8E8C282, lit_picture = 0xAD65ABA5; // names of the material's settings
 constexpr std::uint64_t counted = 1ull << 63;                                                    // in a texture's place: a reference, not an address
 
@@ -193,6 +193,13 @@ struct Changed {
     std::uint64_t before;
 };
 std::vector<Changed> g_changed;
+struct Light {
+    std::uint64_t shader;
+    unsigned char setting; // counted from 1
+    float before;
+};
+std::vector<Light> g_lights;
+std::vector<Entity> g_panels;
 
 template <class T> T at(std::uint64_t address) // 0 where there is no memory
 {
@@ -206,6 +213,16 @@ bool set(std::uint64_t shader, std::uint16_t place, std::uint64_t texture, std::
 {
     __try {
         reinterpret_cast<void (*)(std::uint64_t, std::uint16_t, unsigned char, std::uint64_t, std::uint64_t)>(g_base + set_texture)(shader, place, 0, texture, reference);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+bool shine(const Light& light, float strength)
+{
+    __try {
+        alignas(16) const float value[4]{strength};
+        reinterpret_cast<void (*)(std::uint64_t, unsigned char, const float*, std::uint64_t)>(g_base + set_number)(light.shader, light.setting, value, 4);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -249,9 +266,15 @@ void undo()
 {
     for (const Changed& c : g_changed)
         say("glow: place %u put back: %d", c.place, set(c.shader, c.place, pointer(pointer(c.shader + 0x10) + 8 * c.place), c.before));
+    for (const Light& light : g_lights)
+        shine(light, light.before);
+    for (const Entity& panel : g_panels)
+        call(native::set_visible, panel, 0);
     if (!g_changed.empty())
         vh_wait(200);
     g_changed.clear();
+    g_lights.clear();
+    g_panels.clear();
 }
 
 // The texture of the screen x3CEF made last: it calls them x3cef_1, x3cef_2 and so on. One that is ready has a resource.
@@ -281,8 +304,31 @@ std::uint64_t materials()
     return 0;
 }
 
-std::string put()
+// A panel lies on its back, its picture to the sky: this stands it up in front of a television, as large as that.
+bool place(const Television& tv, std::uint64_t key)
 {
+    alignas(16) Vector low, high;
+    call(native::size_of_model, key, &low, &high);
+    const Vector at = call<Vector>(native::beside, tv.entity, Vector{(tv.low.x + tv.high.x) / 2, tv.low.y - 0.02f, (tv.low.z + tv.high.z) / 2, 0});
+    const float size = std::min((tv.high.x - tv.low.x) / (high.x - low.x), (tv.high.z - tv.low.z) / (high.y - low.y)) * 0.95f;
+    Entity panel;
+    if (!vh_spawn(key, at, &panel) || !(panel.a | panel.b))
+        return false;
+    g_panels.push_back(panel);
+    call(native::freeze, panel, 1);
+    call(native::rotate, panel, Vector{native::pi / 2, 0, call<float>(native::heading, tv.entity), 0}, 2, 1);
+    say("glow: panel at %.2f %.2f %.2f, %.2f times its size", at.x, at.y, at.z, size);
+    call(native::scale, panel, size);
+    return true;
+}
+
+std::string put(float strength)
+{
+    if (!g_lights.empty()) { // there already
+        for (const Light& light : g_lights)
+            shine(light, strength);
+        return "glow: strength " + std::to_string(static_cast<int>(strength));
+    }
     undo();
     if (!find_game())
         return "glow: the game was not found in memory";
@@ -290,17 +336,9 @@ std::string put()
     call(native::request_model, key, 0);
     for (int i = 0; i < 240 && !(call(native::model_loaded, key) & 0xFF); ++i)
         vh_wait(0);
-    const Entity ped = call<Entity>(native::player_ped);
-    const Vector from = call<Vector>(native::coords, ped, 1), ahead = call<Vector>(native::forward, ped);
-    Entity panel;
-    if (!vh_spawn(key, {from.x + ahead.x * 2.5f, from.y + ahead.y * 2.5f, from.z + 0.6f, 0}, &panel) || !(panel.a | panel.b))
-        return "glow: the panel could not be placed";
-    call(native::freeze, panel, 1);
-    call(native::set_heading, panel, call<float>(native::heading, ped));
-    alignas(16) Vector low, high;
-    call(native::size_of_model, key, &low, &high);
-    say("glow: panel %.2f %.2f %.2f to %.2f %.2f %.2f", low.x, low.y, low.z, high.x, high.y, high.z);
-
+    for (const Television& tv : g_row)
+        if (!place(tv, key))
+            return "glow: a panel could not be placed";
     std::uint64_t texture = 0, group = 0;
     for (int i = 0; i < 300 && !(group && texture); ++i) {
         x3cef_poll(kName);
@@ -308,9 +346,10 @@ std::string put()
         texture = newest_texture();
         group = materials();
     }
-    say("glow: texture %llX (+8 %llX, +18 %llX), materials %llX", texture, pointer(texture + 8), pointer(texture + 0x18), group);
-    if (!group || !texture || !pointer(texture + 8) || !pointer(texture + 0x18))
-        return "glow: the panel is there, but its picture could not be changed";
+    const std::uint64_t view = pointer(texture + 0x28); // what a material holds: it names the texture at +8, and where the card finds it at +18
+    say("glow: texture %llX, view %llX (+8 %llX, +18 %llX), materials %llX", texture, view, pointer(view + 8), pointer(view + 0x18), group);
+    if (!group || !texture || pointer(view + 8) != texture || !pointer(view + 0x18))
+        return "glow: the panels are there, but their picture could not be changed";
     const std::uint64_t list = pointer(group + 0x10);
     for (unsigned i = 0; i < std::min<unsigned>(at<std::uint16_t>(group + 0x18), 16); ++i) {
         const std::uint64_t shader = pointer(list + 8 * i), effect = pointer(shader), kind = pointer(effect), settings = pointer(kind + 0x50), layout = pointer(effect + 0xC88);
@@ -323,7 +362,8 @@ std::string put()
             if (id == brightness) {
                 lit = true;
                 const std::uint64_t row = layout + (at<std::uint16_t>(layout) + at<std::uint16_t>(setting + 10)) * 24ull;
-                say("glow: material %u gives off light: %.1f", i, at<float>(pointer(pointer(shader + 8) + 8 * place) + at<std::uint16_t>(row + 12)));
+                g_lights.push_back({shader, static_cast<unsigned char>(n + 1), at<float>(pointer(pointer(shader + 8) + 8 * place) + at<std::uint16_t>(row + 12))});
+                say("glow: material %u gives off light: %.1f; set to %.1f: %d", i, g_lights.back().before, strength, shine(g_lights.back(), strength));
             }
             if ((id == picture || id == lit_picture) && !at<unsigned char>(setting + 12))
                 places.push_back(place);
@@ -337,10 +377,10 @@ std::string put()
             }
             say("glow: place %u, was %llX", place, before);
             g_changed.push_back({shader, place, before & ~counted});
-            say("glow: changed: %d", set(shader, place, texture, 0));
+            say("glow: changed: %d", set(shader, place, view, 0));
         }
     }
-    return g_changed.empty() ? "glow: the panel has no lit picture to change" : "glow: the page is on the panel";
+    return g_changed.empty() ? "glow: the panels have no lit picture to change" : "glow: the page is on the panels, strength " + std::to_string(static_cast<int>(strength));
 }
 } // namespace glow
 
@@ -504,7 +544,7 @@ void script()
         say("not the game this was written for: it does nothing");
     bool screen = false;
     for (int frames = 0; good; vh_wait(0)) {
-        if (!commands && (commands = x3console_register("x3cef_screentest", "[1|2|https://...|turn|light <strength> <reach>|glow|off]", "a live page on a row of televisions in front of you", &ask, nullptr) != 0))
+        if (!commands && (commands = x3console_register("x3cef_screentest", "[1|2|https://...|turn|light <strength> <reach>|glow <strength>|off]", "a live page on a row of televisions in front of you", &ask, nullptr) != 0))
             say("ready: x3cef_screentest in x3Console");
         std::string asked;
         {
@@ -530,8 +570,10 @@ void script()
             char text[80];
             std::snprintf(text, sizeof text, "lamps %s: strength %.0f, reach %.1f m", given > 0 ? "set" : "are", g_strength, g_reach);
             answer(text);
-        } else if (asked == "glow") {
-            answer(screen ? glow::put() : "put a page on the televisions first: x3cef_screentest https://...");
+        } else if (asked.starts_with("glow")) {
+            float strength = 100;
+            std::sscanf(asked.c_str(), "glow %f", &strength);
+            answer(screen ? glow::put(strength) : "put a page on the televisions first: x3cef_screentest https://...");
         } else if (site || asked == "1" || asked == "2") {
             answer(site ? asked + " on the televisions" : "screen test, row " + asked);
             frames = site ? -1 : 0;

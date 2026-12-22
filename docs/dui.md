@@ -75,9 +75,12 @@ drawn at 160 of 255 (`kOnProps`); at dusk, measured from a picture, it is as dar
 about a hundred times brighter. Its panel has the ordinary material of any prop, with no setting for light. The game's lit
 screens are panels of their own, models named `le_screen_*` ("le" also names its lamps' bulbs and tubes), whose material
 has one (`0x5EEBED48`: 6 to 666 on the lamps looked at) and two places for a picture (`0xC8E8C282`, `0xAD65ABA5`). They
-have no render target. Being tried, **not seen in the game yet**: putting our texture in those places with the game's own
-setter (`0x4F66840`), in `x3cef_screentest glow`; and as a stand-in a lamp in front of each television
-(`DRAW_LIGHT_WITH_RANGE`), which `x3cef_screentest light` sets.
+have no render target. `le_screen_blank_16x9` is 0.54 x 0.30 m and lies on its back, picture to the sky; its three
+materials all give off light, at 1. Being tried, **not seen in the game yet**: standing one up over each television, putting
+our texture in those places with the game's own setter (`0x4F66840`; it takes the texture's view, at `+0x28` of the texture,
+not the texture: seen by reading a running game) and turning the light up (`0x4F96890`), in `x3cef_screentest glow`. A lamp
+in front of each television (`DRAW_LIGHT_WITH_RANGE`, `x3cef_screentest light`) does light the page, seen in the game, but
+leaves a white spot on the glass.
 
 `x3cef_focus` gives a screen the keyboard and the mouse; the cursor is drawn into its picture, and Esc lets go. Bringing the
 camera there is the mod's part, as `research\screentest` does it: a camera of type `DEFAULT_SCRIPTED_CAMERA` (Kerosene's
