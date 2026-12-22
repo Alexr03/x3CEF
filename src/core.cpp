@@ -25,6 +25,7 @@ struct Call {
 struct Mod {
     std::string folder, page; // UTF-8; the page is a file in the folder, or an address
     int flags = 0, z = 0;
+    int screen = 0, width = 0, height = 0; // a screen in the world: its number and size
     bool keep_input = false;
     std::map<std::string, std::pair<Callback, void*>> callbacks;
     std::deque<Call> calls; // waiting for x3cef_poll
@@ -74,7 +75,7 @@ void apply_focus()
 }
 
 // With g_lock held.
-std::string page_message(const std::string& name, const Mod& mod) { return wire(Kind::page, name, mod.folder, mod.page, mod.flags, mod.z); }
+std::string page_message(const std::string& name, const Mod& mod) { return wire(Kind::page, name, mod.folder, mod.page, mod.flags, mod.z, mod.screen, mod.width, mod.height); }
 
 // The mod of that name, once it has a page. With g_lock held.
 Mod* find(const char* name)
@@ -320,7 +321,7 @@ void to_browser(std::string message)
 // What x3cef.h calls. Their meaning is written there.
 #define EXPORT extern "C" __declspec(dllexport)
 
-EXPORT int __cdecl x3cef_page_(HMODULE caller, const char* name, const char* path, int flags)
+static int add_page(HMODULE caller, const char* name, const char* path, int flags, int width, int height)
 {
     if (!name || !path || !good_name(name)) {
         say("a page was refused: \"%s\" is no name for a mod (lower case letters, digits, - and _)", name ? name : "");
@@ -347,18 +348,41 @@ EXPORT int __cdecl x3cef_page_(HMODULE caller, const char* name, const char* pat
             return 0;
         }
     }
+    const int screen = width ? screen_make(name, width, height) : 0;
+    if (width && !screen)
+        return 0;
+    if (!width)
+        screen_remove(name);
     std::lock_guard held(g_lock);
     Mod& mod = g_mods[name];
     mod.folder = folder;
     mod.page = page;
     mod.flags = flags;
+    mod.screen = screen;
+    mod.width = width;
+    mod.height = height;
+    if (screen && std::erase_if(g_focus, [&](const Focus& f) { return f.mod == name; }))
+        apply_focus();
     to_browser(page_message(name, mod));
-    say("%s: page %s%s%s", name, folder.c_str(), page.c_str(), flags & kNetwork ? ", with network" : "");
+    say("%s: %s %s%s%s", name, screen ? "screen" : "page", folder.c_str(), page.c_str(), flags & kNetwork ? ", with network" : "");
     return 1;
+}
+
+EXPORT int __cdecl x3cef_page_(HMODULE caller, const char* name, const char* path, int flags) { return add_page(caller, name, path, flags, 0, 0); }
+
+EXPORT int __cdecl x3cef_screen_(HMODULE caller, const char* name, const char* path, int width, int height, int flags)
+{
+    if (width < kScreenLeast || width > kScreenMost || height < kScreenLeast || height > kScreenMost) {
+        say("%s: a screen of %d x %d was refused: %d to %d", name ? name : "", width, height, kScreenLeast, kScreenMost);
+        return 0;
+    }
+    return screens_start() ? add_page(caller, name, path, flags, width, height) : 0;
 }
 
 EXPORT int __cdecl x3cef_remove(const char* name)
 {
+    if (name)
+        screen_remove(name);
     std::lock_guard held(g_lock);
     if (!name || !g_mods.erase(name))
         return 0;
@@ -394,6 +418,7 @@ EXPORT int __cdecl x3cef_reply(unsigned long long call, const char* json)
 
 EXPORT int __cdecl x3cef_poll(const char* name)
 {
+    screen_tick(name);
     for (int ran = 0;; ++ran) {
         Call call;
         std::pair<Callback, void*> to{};
@@ -419,7 +444,7 @@ EXPORT int __cdecl x3cef_poll(const char* name)
 EXPORT int __cdecl x3cef_focus(const char* name, int keyboard, int cursor)
 {
     std::lock_guard held(g_lock);
-    if (!find(name))
+    if (const Mod* const mod = find(name); !mod || mod->screen)
         return 0;
     std::erase_if(g_focus, [&](const Focus& f) { return f.mod == name; });
     if (keyboard || cursor)

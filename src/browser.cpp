@@ -519,7 +519,8 @@ void find_file(const std::string& mod, std::string path, Answer& answer)
 }
 
 // What a request is answered with; null when it may go out to the network.
-CefRefPtr<CefResourceHandler> answer(CefRefPtr<CefFrame> frame, const std::string& url, const std::string& initiator)
+// `screen`: the page on a screen in the world that asks, which is no iframe.
+CefRefPtr<CefResourceHandler> answer(CefRefPtr<CefFrame> frame, const std::string& url, const std::string& initiator, const std::string& screen)
 {
     if (url.starts_with("devtools:") || url.starts_with("chrome:") || url.starts_with("data:") || url.starts_with("blob:") || url.starts_with("about:"))
         return nullptr;
@@ -546,7 +547,7 @@ CefRefPtr<CefResourceHandler> answer(CefRefPtr<CefFrame> frame, const std::strin
             say("[%s] refused: a page may only call its own mod, not %s", from.empty() ? initiator.c_str() : from.c_str(), url.c_str());
         }
     } else {
-        const std::string who = from.empty() ? mod_of(frame) : from; // the frame, for a web site or a sandbox inside a mod's page
+        const std::string who = !from.empty() ? from : !screen.empty() ? screen : mod_of(frame); // the frame, for a web site or a sandbox inside a mod's page
         if (page_of(who).flags & kNetwork)
             return nullptr;
         out->refused = true;
@@ -557,32 +558,32 @@ CefRefPtr<CefResourceHandler> answer(CefRefPtr<CefFrame> frame, const std::strin
 
 class Router : public CefResourceRequestHandler {
 public:
-    explicit Router(std::string initiator) : initiator_(std::move(initiator)) {}
+    Router(std::string initiator, std::string screen) : initiator_(std::move(initiator)), screen_(std::move(screen)) {}
     CefRefPtr<CefResourceHandler> GetResourceHandler(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, CefRefPtr<CefRequest> request) override
     {
-        return answer(frame, request->GetURL(), initiator_);
+        return answer(frame, request->GetURL(), initiator_, screen_);
     }
 
 private:
-    const std::string initiator_;
+    const std::string initiator_, screen_;
     IMPLEMENT_REFCOUNTING(Router);
 };
 
-class Client : public CefClient,
-               public CefRenderHandler,
-               public CefLifeSpanHandler,
-               public CefLoadHandler,
-               public CefDisplayHandler,
-               public CefRequestHandler,
-               public CefContextMenuHandler,
-               public CefDialogHandler,
-               public CefDownloadHandler,
-               public CefJSDialogHandler,
-               public CefPermissionHandler {
-public:
-    explicit Client(LUID luid) { ok_ = pictures_.start(luid); }
-    bool ok() const { return ok_; }
+bool g_network = true; // whether Chromium has a way out now
 
+// What holds for every page, over the game or on a screen in it: no windows, dialogs, downloads or devices.
+class Guest : public CefClient,
+              public CefLifeSpanHandler,
+              public CefRenderHandler,
+              public CefLoadHandler,
+              public CefDisplayHandler,
+              public CefRequestHandler,
+              public CefContextMenuHandler,
+              public CefDialogHandler,
+              public CefDownloadHandler,
+              public CefJSDialogHandler,
+              public CefPermissionHandler {
+public:
     CefRefPtr<CefRenderHandler> GetRenderHandler() override { return this; }
     CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
     CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
@@ -593,6 +594,179 @@ public:
     CefRefPtr<CefDownloadHandler> GetDownloadHandler() override { return this; }
     CefRefPtr<CefJSDialogHandler> GetJSDialogHandler() override { return this; }
     CefRefPtr<CefPermissionHandler> GetPermissionHandler() override { return this; }
+
+    bool OnConsoleMessage(CefRefPtr<CefBrowser>, cef_log_severity_t level, const CefString& message, const CefString& source, int line) override
+    {
+        const std::string from = mod_of(source.ToString());
+        say("[%s] %s%s (%s:%d)", from.c_str(), level >= LOGSEVERITY_ERROR ? "error: " : level == LOGSEVERITY_WARNING ? "warning: " : "", message.ToString().c_str(),
+            source.ToString().c_str(), line);
+        return true;
+    }
+    void OnLoadError(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, ErrorCode error, const CefString& text, const CefString& url) override
+    {
+        if (error != ERR_ABORTED)
+            say("[%s] not loaded: %s: %s", mod_of(frame).c_str(), url.ToString().c_str(), text.ToString().c_str());
+    }
+    bool OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int, const CefString&, const CefString&, cef_window_open_disposition_t, bool, const CefPopupFeatures&, CefWindowInfo&,
+                       CefRefPtr<CefClient>&, CefBrowserSettings&, CefRefPtr<CefDictionaryValue>&, bool*) override
+    {
+        return true; // no windows
+    }
+    void OnBeforeContextMenu(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefContextMenuParams>, CefRefPtr<CefMenuModel> menu) override { menu->Clear(); }
+    bool OnFileDialog(CefRefPtr<CefBrowser>, FileDialogMode, const CefString&, const CefString&, const std::vector<CefString>&, const std::vector<CefString>&,
+                      const std::vector<CefString>&, CefRefPtr<CefFileDialogCallback> callback) override
+    {
+        callback->Cancel();
+        return true;
+    }
+    bool CanDownload(CefRefPtr<CefBrowser>, const CefString&, const CefString&) override { return false; }
+    bool OnJSDialog(CefRefPtr<CefBrowser>, const CefString&, JSDialogType, const CefString& text, const CefString&, CefRefPtr<CefJSDialogCallback>, bool& suppress) override
+    {
+        say("alert, confirm and prompt show nothing in the game: %s", text.ToString().c_str());
+        suppress = true;
+        return false;
+    }
+    bool OnRequestMediaAccessPermission(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, const CefString&, uint32_t, CefRefPtr<CefMediaAccessCallback> callback) override
+    {
+        callback->Cancel(); // no camera, microphone or screen
+        return true;
+    }
+    bool OnShowPermissionPrompt(CefRefPtr<CefBrowser>, uint64_t, const CefString&, uint32_t asked, CefRefPtr<CefPermissionPromptCallback> callback) override
+    {
+        // Chromium asks before a page reaches this PC or the home network, in the host page's name for all of
+        // them. Which mods' pages may is settled per request, in answer().
+        constexpr std::uint32_t kNear = CEF_PERMISSION_TYPE_LOCAL_NETWORK | CEF_PERMISSION_TYPE_LOOPBACK_NETWORK;
+        callback->Continue(g_network && !(asked & ~kNear) ? CEF_PERMISSION_RESULT_ACCEPT : CEF_PERMISSION_RESULT_DENY);
+        return true;
+    }
+};
+
+// A page on a screen in the world: a browser of its own, painted into memory that the game's side copies into a texture.
+class Screen : public Guest {
+public:
+    Screen(std::string name, int number, int width, int height) : name_(std::move(name)), width_(width), height_(height)
+    {
+        section_ = OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, shared_name(g_game, L"screen", static_cast<unsigned>(number)).c_str());
+        block_ = section_ ? static_cast<ScreenBlock*>(MapViewOfFile(section_, FILE_MAP_ALL_ACCESS, 0, 0, screen_block_bytes(width, height))) : nullptr;
+    }
+    ~Screen() override
+    {
+        if (block_)
+            UnmapViewOfFile(block_);
+        if (section_)
+            CloseHandle(section_);
+    }
+    void open(const std::string& url)
+    {
+        if (!block_) {
+            say("[%s] the screen's memory is not there", name_.c_str());
+            return;
+        }
+        CefWindowInfo window;
+        window.SetAsWindowless(nullptr);
+        CefBrowserSettings settings;
+        settings.windowless_frame_rate = 30;
+        settings.background_color = CefColorSetARGB(255, 0, 0, 0);
+        const CefRefPtr<CefDictionaryValue> extra = CefDictionaryValue::Create();
+        extra->SetString("mod", name_);
+        CefBrowserHost::CreateBrowser(window, this, url, settings, extra, nullptr);
+    }
+    void close()
+    {
+        closed_ = true;
+        if (browser_)
+            browser_->GetHost()->CloseBrowser(true);
+    }
+    void send(const std::string& json)
+    {
+        if (loaded_)
+            browser_->GetMainFrame()->ExecuteJavaScript("window.postMessage(" + json + ",'*')", "", 0);
+        else
+            waiting_.push_back(json);
+    }
+    void reload()
+    {
+        loaded_ = false;
+        if (browser_)
+            browser_->ReloadIgnoreCache();
+    }
+    void paint_again()
+    {
+        if (browser_)
+            browser_->GetHost()->Invalidate(PET_VIEW);
+    }
+
+    void OnAfterCreated(CefRefPtr<CefBrowser> browser) override
+    {
+        browser_ = browser;
+        if (closed_)
+            close();
+    }
+    void OnBeforeClose(CefRefPtr<CefBrowser>) override { browser_ = nullptr; }
+    void OnLoadEnd(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, int status) override
+    {
+        if (!frame->IsMain())
+            return;
+        say("[%s] loaded: %s (%d)", name_.c_str(), frame->GetURL().ToString().c_str(), status);
+        loaded_ = true;
+        for (const std::string& json : std::exchange(waiting_, {}))
+            send(json);
+    }
+    void OnRenderProcessTerminated(CefRefPtr<CefBrowser>, TerminationStatus status, int code, const CefString&) override
+    {
+        say("[%s] the page's process ended (status %d, code %d)", name_.c_str(), static_cast<int>(status), code);
+        if (++ended_ <= 3)
+            reload();
+    }
+    CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest>, bool, bool, const CefString& initiator, bool&) override
+    {
+        return new Router(initiator.ToString(), name_);
+    }
+    bool OnBeforeBrowse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, CefRefPtr<CefRequest> request, bool, bool) override
+    {
+        if (!frame->IsMain())
+            return false;
+        const Address to = read_address(request->GetURL()); // its own files, or the web for a page that may use it: never another mod's page
+        return !(to.what == Address::file && to.mod == name_) && !(to.what == Address::outside && page_of(name_).flags & kNetwork);
+    }
+
+    void GetViewRect(CefRefPtr<CefBrowser>, CefRect& rect) override { rect = {0, 0, width_, height_}; }
+    // shortcut: a <select>'s open list is not drawn; put it in as Pictures does when a mod needs one.
+    void OnPaint(CefRefPtr<CefBrowser>, PaintElementType type, const RectList&, const void* buffer, int width, int height) override
+    {
+        if (type != PET_VIEW || width != width_ || height != height_ || !block_->ordered)
+            return;
+        const std::uint32_t latest = block_->latest, held = block_->held, places = screen_bytes(width, height) / 4;
+        std::uint32_t picture = 0;
+        while ((latest && picture == (latest & 3)) || picture + 1 == held)
+            ++picture;
+        auto* const to = reinterpret_cast<std::uint32_t*>(screen_picture(block_, width, height, picture));
+        const auto* const from = static_cast<const std::uint32_t*>(buffer);
+        const std::uint32_t* const order = screen_order(block_);
+        const bool swapped = block_->swapped;
+        for (int i = 0; i < width * height; ++i)
+            if (order[i] < places)
+                to[order[i]] = 0xFF000000 | (swapped ? (from[i] & 0xFF00) | (from[i] >> 16 & 0xFF) | (from[i] & 0xFF) << 16 : from[i]);
+        block_->latest = ++painted_ << 2 | picture;
+    }
+
+private:
+    const std::string name_;
+    const int width_, height_;
+    HANDLE section_ = nullptr;
+    ScreenBlock* block_ = nullptr;
+    CefRefPtr<CefBrowser> browser_;
+    std::vector<std::string> waiting_;
+    std::uint32_t painted_ = GetTickCount() & 0xFFFFFF; // not a count an earlier browser has left there
+    int ended_ = 0;
+    bool loaded_ = false, closed_ = false;
+    IMPLEMENT_REFCOUNTING(Screen);
+};
+
+class Client : public Guest {
+public:
+    explicit Client(LUID luid) { ok_ = pictures_.start(luid); }
+    bool ok() const { return ok_; }
 
     // One message from the game, on the UI thread.
     void take(const Message& m)
@@ -642,6 +816,13 @@ public:
             }
             network_as_needed();
             seen_.erase(mod);
+            close_screen(mod);
+            if (const int number = static_cast<int>(m.number(5))) {
+                run("x3.remove(" + quoted(mod) + ")");
+                screens_[mod] = new Screen(mod, number, static_cast<int>(m.number(6)), static_cast<int>(m.number(7)));
+                screens_[mod]->open(url);
+                break;
+            }
             run("x3.page(" + quoted(mod) + "," + quoted(url) + "," + std::to_string(m.number(4)) + "," + quoted("x3cef:" + mod + ":" + page.secret) + ")");
             break;
         }
@@ -651,16 +832,24 @@ public:
                 g_pages.erase(mod);
             }
             network_as_needed();
+            close_screen(mod);
             run("x3.remove(" + quoted(mod) + ")");
             break;
         }
-        case Kind::order: run("x3.order(" + quoted(mod) + "," + std::to_string(m.number(1)) + ")"); break;
+        case Kind::order:
+            if (const auto screen = screens_.find(mod); screen != screens_.end()) {
+                screen->second->paint_again();
+                break;
+            }
+            run("x3.order(" + quoted(mod) + "," + std::to_string(m.number(1)) + ")"); break;
         case Kind::message: {
             // Read and written again: only a JSON value ever becomes part of a script.
             const CefRefPtr<CefValue> value = CefParseJSON(m.text(1), JSON_PARSER_RFC);
             const std::string json = value ? CefWriteJSON(value, JSON_WRITER_DEFAULT).ToString() : "";
             if (json.empty())
                 say("[%s] x3cef_send: not JSON: %.200s", mod.c_str(), m.text(1).c_str());
+            else if (const auto screen = screens_.find(mod); screen != screens_.end())
+                screen->second->send(json);
             else
                 run("x3.send(" + quoted(mod) + "," + json + ")");
             break;
@@ -694,7 +883,11 @@ public:
             host->ShowDevTools(window, nullptr, CefBrowserSettings(), CefPoint());
             break;
         }
-        case Kind::reload: run("x3.reload(" + quoted(mod) + ")"); break;
+        case Kind::reload:
+            for (const auto& [name, screen] : screens_)
+                if (mod.empty() || name == mod)
+                    screen->reload();
+            run("x3.reload(" + quoted(mod) + ")"); break;
         default: break;
         }
     }
@@ -712,9 +905,9 @@ public:
     // Chromium's way out: nowhere, until a page that may use the network comes.
     void network(bool on)
     {
-        if (on == network_)
+        if (on == g_network)
             return;
-        network_ = on;
+        g_network = on;
         set(CefRequestContext::GetGlobalContext(), "proxy", way_out(on));
     }
 
@@ -811,18 +1004,6 @@ public:
         for (const Message& m : std::exchange(early_, {}))
             take(m);
     }
-    void OnLoadError(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, ErrorCode error, const CefString& text, const CefString& url) override
-    {
-        if (error != ERR_ABORTED)
-            say("[%s] not loaded: %s: %s", mod_of(frame).c_str(), url.ToString().c_str(), text.ToString().c_str());
-    }
-    bool OnConsoleMessage(CefRefPtr<CefBrowser>, cef_log_severity_t level, const CefString& message, const CefString& source, int line) override
-    {
-        const std::string from = mod_of(source.ToString());
-        say("[%s] %s%s (%s:%d)", from.c_str(), level >= LOGSEVERITY_ERROR ? "error: " : level == LOGSEVERITY_WARNING ? "warning: " : "", message.ToString().c_str(),
-            source.ToString().c_str(), line);
-        return true;
-    }
     void OnRenderProcessTerminated(CefRefPtr<CefBrowser> browser, TerminationStatus status, int code, const CefString&) override
     {
         // The host page or one mod's process; which is not said. Ending here has x3CEF.dll start afresh and register every page again.
@@ -833,45 +1014,12 @@ public:
     // What pages may do
     CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest>, bool, bool, const CefString& initiator, bool&) override
     {
-        return new Router(initiator.ToString());
+        return new Router(initiator.ToString(), "");
     }
     bool OnBeforeBrowse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, CefRefPtr<CefRequest> request, bool, bool) override
     {
         return frame->IsMain() && request->GetURL() != kHostAddress; // no page takes the others' place
     }
-    bool OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int, const CefString&, const CefString&, cef_window_open_disposition_t, bool, const CefPopupFeatures&, CefWindowInfo&,
-                       CefRefPtr<CefClient>&, CefBrowserSettings&, CefRefPtr<CefDictionaryValue>&, bool*) override
-    {
-        return true; // no windows
-    }
-    void OnBeforeContextMenu(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefContextMenuParams>, CefRefPtr<CefMenuModel> menu) override { menu->Clear(); }
-    bool OnFileDialog(CefRefPtr<CefBrowser>, FileDialogMode, const CefString&, const CefString&, const std::vector<CefString>&, const std::vector<CefString>&,
-                      const std::vector<CefString>&, CefRefPtr<CefFileDialogCallback> callback) override
-    {
-        callback->Cancel();
-        return true;
-    }
-    bool CanDownload(CefRefPtr<CefBrowser>, const CefString&, const CefString&) override { return false; }
-    bool OnJSDialog(CefRefPtr<CefBrowser>, const CefString&, JSDialogType, const CefString& text, const CefString&, CefRefPtr<CefJSDialogCallback>, bool& suppress) override
-    {
-        say("alert, confirm and prompt show nothing in the game: %s", text.ToString().c_str());
-        suppress = true;
-        return false;
-    }
-    bool OnRequestMediaAccessPermission(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, const CefString&, uint32_t, CefRefPtr<CefMediaAccessCallback> callback) override
-    {
-        callback->Cancel(); // no camera, microphone or screen
-        return true;
-    }
-    bool OnShowPermissionPrompt(CefRefPtr<CefBrowser>, uint64_t, const CefString&, uint32_t asked, CefRefPtr<CefPermissionPromptCallback> callback) override
-    {
-        // Chromium asks before a page reaches this PC or the home network, in the host page's name for all of
-        // them. Which mods' pages may is settled per request, in answer().
-        constexpr std::uint32_t kNear = CEF_PERMISSION_TYPE_LOCAL_NETWORK | CEF_PERMISSION_TYPE_LOOPBACK_NETWORK;
-        callback->Continue(network_ && !(asked & ~kNear) ? CEF_PERMISSION_RESULT_ACCEPT : CEF_PERMISSION_RESULT_DENY);
-        return true;
-    }
-
     // Ten times a second: ends with the game, follows its size and, with the developer tools on, edited files.
     void watch()
     {
@@ -894,6 +1042,13 @@ public:
     }
 
 private:
+    void close_screen(const std::string& mod)
+    {
+        if (const auto found = screens_.find(mod); found != screens_.end()) {
+            found->second->close();
+            screens_.erase(found);
+        }
+    }
     static CefRefPtr<CefValue> way_out(bool on)
     {
         const CefRefPtr<CefDictionaryValue> proxy = CefDictionaryValue::Create();
@@ -947,6 +1102,7 @@ private:
     }
 
     Pictures pictures_;
+    std::map<std::string, CefRefPtr<Screen>> screens_;
     CefRefPtr<CefBrowser> browser_;
     std::vector<Message> early_; // came before the host page was there
     std::vector<Message> held_;  // input that came while the focus was moving
@@ -955,7 +1111,7 @@ private:
     HANDLE game_ = OpenProcess(SYNCHRONIZE, FALSE, g_game);
     std::uint32_t width_ = g_shared->width, height_ = g_shared->height;
     int painted_by_cpu_ = 0, ticks_ = 0;
-    bool ok_ = false, host_ready_ = false, network_ = true;
+    bool ok_ = false, host_ready_ = false;
     IMPLEMENT_REFCOUNTING(Client);
 };
 
@@ -1002,13 +1158,20 @@ public:
     }
     void OnBeforeChildProcessLaunch(CefRefPtr<CefCommandLine> line) override { line->AppendSwitchWithValue("game", std::to_string(g_game)); }
     void OnContextInitialized() override { ready(); }
-    void OnContextCreated(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context) override
+    void OnBrowserCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefDictionaryValue> extra) override
+    {
+        if (extra && extra->HasKey("mod"))
+            screens_[browser->GetIdentifier()] = extra->GetString("mod");
+    }
+    void OnContextCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context) override
     {
         std::string mod;
         if (const Address at = read_address(frame->GetURL()); at.what == Address::file)
             mod = at.mod;
         else
             mod = read_name(frame->GetName()).first;
+        if (const auto screen = screens_.find(browser->GetIdentifier()); mod.empty() && frame->IsMain() && screen != screens_.end())
+            mod = screen->second;
         // Calls (WebRTC) reach the network past every handler and policy, so only pages that may use it have them.
         if (!may_call(frame))
             for (const char* name : {"RTCPeerConnection", "webkitRTCPeerConnection"})
@@ -1030,6 +1193,7 @@ private:
         }
         return false;
     }
+    std::map<int, std::string> screens_; // in a page's process: the browsers that are screens in the world
     IMPLEMENT_REFCOUNTING(App);
 };
 

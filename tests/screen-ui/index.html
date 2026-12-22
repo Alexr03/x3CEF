@@ -1,0 +1,12 @@
+<!doctype html>
+<style>body{margin:0;background:#102030}div{position:absolute;width:20px;height:20px}</style>
+<div style="left:0;top:0;background:#f00"></div><div style="right:0;top:0;background:#0f0"></div><div style="left:0;bottom:0;background:#00f"></div><div id="sent" style="right:0;bottom:0;background:#fff"></div>
+<script>
+addEventListener('message', async e => {
+  if (e.data.go) return location = e.data.go;
+  document.getElementById('sent').style.background = e.data.colour;
+  const outside = await fetch(`http://127.0.0.1:9/`, {mode: 'no-cors'}).then(() => 'reached', () => 'refused');
+  const stranger = await fetch('https://tester/echo', {method: 'POST', body: '{}'}).then(r => r.status, () => 'refused');
+  fetch(`https://${GetParentResourceName()}/seen`, {method: 'POST', body: JSON.stringify({outside, stranger, calls: typeof RTCPeerConnection})});
+});
+</script>

@@ -68,6 +68,22 @@ const answer = await fetch(`https://${GetParentResourceName()}/save`, {
 - `localStorage` is kept between runs. Sounds may play at once. Not available: other windows, `alert`, file dialogs,
   downloads, camera and microphone, input methods for Chinese, Japanese and Korean, a cursor of your own picture.
 
+## Screens in the world
+
+A page can also go on a prop that has a screen, such as a television. It is built and tested without the game, and
+**not yet seen in it**. It needs the game's build 1.0.2.1; on another, `x3cef_screen` returns 0 and the rest works.
+
+```c
+// all of this on your tick, on the game's script thread
+x3cef_screen("mymod-tv", "mymod-ui/tv.html", 1024, 576, 0); // a page of its own, with a name of its own
+x3cef_screen_put("mymod-tv", &tv, NULL);                    // tv: the game's 16-byte reference to the prop
+x3cef_poll("mymod-tv");                                     // every tick: keeps the picture moving
+x3cef_send("mymod-tv", "{\"channel\":3}");                  // messages and callbacks as for any page
+x3cef_remove("mymod-tv");
+```
+
+One screen can be on many props. It takes no keyboard or mouse. `docs/dui.md` has which models work.
+
 ## The internet
 
 A page can reach nothing but mods' files unless its mod asks with `X3CEF_NETWORK`. With that it may also be an address,

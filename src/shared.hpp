@@ -24,6 +24,24 @@ struct Shared {
 };
 static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
 
+// A page on a screen in the world: painted into ordinary memory, in the order the game keeps the texture's pixels.
+// The block, then from kScreenHead on: for each pixel its place in the texture (4 bytes), and three pictures.
+struct ScreenBlock {
+    std::atomic<std::uint32_t> ordered; // the game's side has filled in the order, `size` and `swapped`
+    std::atomic<std::uint32_t> latest;  // count << 2 | picture; 0: none yet
+    std::atomic<std::uint32_t> held;    // 1 + the picture the game is reading, or 0
+    std::uint32_t size, swapped;        // the texture's bytes; whether red comes first in it
+};
+constexpr std::size_t kScreenHead = 4096;
+constexpr int kScreenLeast = 16, kScreenMost = 2048;
+inline std::uint32_t screen_bytes(int width, int height) { return static_cast<std::uint32_t>(((width + 127) & ~127) * ((height + 127) & ~127) * 4); } // tiles fill whole blocks
+inline std::size_t screen_block_bytes(int width, int height) { return kScreenHead + static_cast<std::size_t>(width) * height * 4 + 3 * static_cast<std::size_t>(screen_bytes(width, height)); }
+inline std::uint32_t* screen_order(ScreenBlock* block) { return reinterpret_cast<std::uint32_t*>(reinterpret_cast<char*>(block) + kScreenHead); }
+inline unsigned char* screen_picture(ScreenBlock* block, int width, int height, std::uint32_t picture)
+{
+    return reinterpret_cast<unsigned char*>(screen_order(block)) + static_cast<std::size_t>(width) * height * 4 + static_cast<std::size_t>(picture) * screen_bytes(width, height);
+}
+
 // "Local\x3cef-<game's process>-<what>". A generation of textures has one size; a new size makes a new one.
 inline std::wstring shared_name(unsigned long game, const wchar_t* what, unsigned generation = 0, int slot = 0)
 {
@@ -36,9 +54,9 @@ inline std::wstring shared_name(unsigned long game, const wchar_t* what, unsigne
 // field with its length before it. Numbers are written out as text.
 enum class Kind : char {
     // to the browser
-    page = 'P',     // mod, folder, file or address, flags, z
+    page = 'P',     // mod, folder, file or address, flags, z; for a screen in the world its number, width, height
     remove = 'R',   // mod
-    order = 'Z',    // mod, z
+    order = 'Z',    // mod, z; for a screen: its texture is there
     message = 'M',  // mod, JSON
     answer = 'A',   // call, status, JSON
     focus = 'F',    // mod or "", keyboard, cursor

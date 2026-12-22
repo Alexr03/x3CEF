@@ -1,14 +1,16 @@
-// x3cef_test sdr|hdr10|api|tools|example: x3CEF as a mod and the game see it, without the game (game.hpp).
+// x3cef_test sdr|hdr10|api|tools|example|screens: x3CEF as a mod and the game see it, without the game (game.hpp).
 //   sdr, hdr10   the page is in the presented frames, see-through where it is, with the colours expected of the
 //                format, and follows a resize. With a number of seconds it goes on at 3440x1440 for that long.
 //   api          addresses, callbacks, what pages may not do, focus, keys, mouse, cursor, lists, a killed browser
 //   tools        the developer tools, loading edited files again and, with x3Console.dll in mods, its commands
+//   screens      pages on screens in the world, with a stand-in for the game's functions they call (screens.hpp)
 //   example      the example mod: opened, typed into, answered by its DLL, closed with Esc
 // The folder must be laid out as the build does it: this program, tester-ui, other-ui, and mods\x3CEF.dll.
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
 #include "game.hpp"
+#include "screens.hpp"
 
 #include "x3cef.h"
 #include "x3console.h"
@@ -536,6 +538,8 @@ int main(int count, char** arguments)
         tools();
     else if (mode == "example")
         example("frame-example.ppm");
+    else if (mode == "screens")
+        screens(until);
     else if (mode == "pictures")
         pictures();
     else

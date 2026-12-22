@@ -114,3 +114,39 @@ static inline int x3cef_zindex(const char* mod, int z)
     FARPROC f = x3cef_export_("x3cef_zindex");
     return f ? ((int(__cdecl*)(const char*, int))f)(mod, z) : 0;
 }
+
+/* Pages on screens in the world, as FiveM's DUI. A screen is a page of its own, of `width` x `height` pixels (16 to
+ * 2048), with a name of its own ("mymod-tv"): x3cef_send, x3cef_on and x3cef_remove work with that name. All of the
+ * calls below, and x3cef_poll with the screen's name, must come from your tick on the game's script thread: x3cef_poll
+ * is what keeps the screen moving. 0 when refused, and on a build of the game x3CEF does not know (x3cef.log says why). */
+static inline int x3cef_screen(const char* name, const char* path, int width, int height, int flags)
+{
+    HMODULE self = NULL;
+    FARPROC f = x3cef_export_("x3cef_screen_");
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)(void*)&x3cef_export_, &self);
+    return f ? ((int(__cdecl*)(HMODULE, const char*, const char*, int, int, int))f)(self, name, path, width, height, flags) : 0;
+}
+
+/* Shows the screen on a prop whose model has one (a television, a monitor). `entity` points at the game's 16-byte
+ * reference to it. `area` is the part of the model's screen texture that can be seen, as x, y, width, height from 0 to 1;
+ * NULL for what x3CEF knows of the model, or all of it. One screen can be on many props. */
+static inline int x3cef_screen_put(const char* name, const void* entity, const float* area)
+{
+    FARPROC f = x3cef_export_("x3cef_screen_put");
+    return f ? ((int(__cdecl*)(const char*, const void*, const float*))f)(name, entity, area) : 0;
+}
+
+/* Takes it off the prop again, or off all of them with NULL. */
+static inline int x3cef_screen_take(const char* name, const void* entity)
+{
+    FARPROC f = x3cef_export_("x3cef_screen_take");
+    return f ? ((int(__cdecl*)(const char*, const void*))f)(name, entity) : 0;
+}
+
+/* Draws it for this frame where the game's sprites go now: the player's screen, or a render target you have chosen.
+ * From 0 to 1, x and y the top left. 0 while it has no picture yet. */
+static inline int x3cef_screen_draw(const char* name, float x, float y, float width, float height)
+{
+    FARPROC f = x3cef_export_("x3cef_screen_draw");
+    return f ? ((int(__cdecl*)(const char*, float, float, float, float))f)(name, x, y, width, height) : 0;
+}
