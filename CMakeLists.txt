@@ -11,15 +11,16 @@ add_subdirectory("${CEF_LIBCEF_DLL_WRAPPER_PATH}" libcef_dll_wrapper EXCLUDE_FRO
 # Laid out as in the mods folder: x3CEF.dll, and in x3CEF\ the browser with Chromium's files and the page.
 set(stage "${CMAKE_BINARY_DIR}/mods")
 
-add_library(x3cef SHARED core.cpp draw.cpp input.cpp)
+add_library(x3cef SHARED src/core.cpp src/draw.cpp src/input.cpp)
 target_compile_features(x3cef PRIVATE cxx_std_20)
+target_include_directories(x3cef PRIVATE include vendor)
 target_compile_options(x3cef PRIVATE /W4 /permissive- /utf-8)
 target_compile_definitions(x3cef PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX UNICODE _UNICODE X3CEF_VERSION="${PROJECT_VERSION}")
 target_link_libraries(x3cef PRIVATE user32 gdi32 d3d12 dxgi d3dcompiler)
 set_target_properties(x3cef PROPERTIES OUTPUT_NAME "x3CEF" MSVC_RUNTIME_LIBRARY MultiThreaded RUNTIME_OUTPUT_DIRECTORY "${stage}$<0:>")
 
 add_logical_target(libcef_lib "${CEF_LIB_DEBUG}" "${CEF_LIB_RELEASE}")
-add_library(x3cef-browser SHARED browser.cpp)
+add_library(x3cef-browser SHARED src/browser.cpp)
 SET_LIBRARY_TARGET_PROPERTIES(x3cef-browser)
 target_compile_features(x3cef-browser PRIVATE cxx_std_20)
 target_compile_definitions(x3cef-browser PRIVATE _CRT_SECURE_NO_WARNINGS)
@@ -36,27 +37,29 @@ add_custom_command(TARGET x3cef-browser POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CEF_RESOURCE_DIR}/locales/en-US.pak" "${stage}/x3CEF/locales"
     COMMAND_EXPAND_LISTS)
 
-add_library(x3cef-hello SHARED example/hello.cpp)
+add_library(x3cef-hello SHARED examples/hello/hello.cpp)
 target_compile_features(x3cef-hello PRIVATE cxx_std_20)
+target_include_directories(x3cef-hello PRIVATE include)
 target_compile_options(x3cef-hello PRIVATE /W4 /permissive- /utf-8)
 target_link_libraries(x3cef-hello PRIVATE user32)
 set_target_properties(x3cef-hello PROPERTIES MSVC_RUNTIME_LIBRARY MultiThreaded RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/example$<0:>")
 add_custom_command(TARGET x3cef-hello POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/example/x3cef-hello-ui" "${CMAKE_BINARY_DIR}/example/x3cef-hello-ui")
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/examples/hello/x3cef-hello-ui" "${CMAKE_BINARY_DIR}/example/x3cef-hello-ui")
 
 # The whole path without the game, in a window of the tests' own that is never shown.
 enable_testing()
-add_executable(x3cef_test test/x3cef_test.cpp)
+add_executable(x3cef_test tests/x3cef_test.cpp)
 add_dependencies(x3cef_test x3cef x3cef-browser x3cef-hello)
 target_compile_features(x3cef_test PRIVATE cxx_std_20)
+target_include_directories(x3cef_test PRIVATE include vendor)
 target_compile_options(x3cef_test PRIVATE /W4 /permissive- /utf-8)
 target_compile_definitions(x3cef_test PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX UNICODE _UNICODE)
 target_link_libraries(x3cef_test PRIVATE user32 d3d12 dxgi ws2_32 iphlpapi advapi32)
 set_target_properties(x3cef_test PROPERTIES MSVC_RUNTIME_LIBRARY MultiThreaded RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}$<0:>")
 add_custom_command(TARGET x3cef_test POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/test/tester-ui" "${CMAKE_BINARY_DIR}/tester-ui"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/test/other-ui" "${CMAKE_BINARY_DIR}/other-ui"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/test/outside.txt" "${CMAKE_BINARY_DIR}")
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/tests/tester-ui" "${CMAKE_BINARY_DIR}/tester-ui"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/tests/other-ui" "${CMAKE_BINARY_DIR}/other-ui"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/tests/outside.txt" "${CMAKE_BINARY_DIR}")
 foreach(mode sdr hdr10 api tools example)
     add_test(NAME ${mode} COMMAND x3cef_test ${mode})
 endforeach()

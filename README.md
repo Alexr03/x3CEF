@@ -3,17 +3,17 @@
 Web pages in GTA VI, for other mods to build their interfaces with, in the way of FiveM's NUI. Players install it because
 another mod needs it; alone it shows nothing and does not even start its browser.
 
-To make a page, read [the guide](docs/guide.md) and copy `x3cef.h`; `example\` is a whole mod with one.
+To make a page, read [the guide](docs/guide.md) and copy `include\x3cef.h`; `examples\hello\` is a whole mod with one.
 
 Seen working in the game on 2026-12-22 with the example mod, at 3440x1440 with HDR10 and DLSS frame generation on (Vodka).
 Only the example has run there; the rest is tested outside the game.
 
 ## How it works
 
-- `core.cpp`: the interface of `x3cef.h`, the browser process, and the messages between them (two pipes; `shared.hpp`).
-- `draw.cpp`, `frame_hook.hpp`: the newest picture of the pages, and the cursor, drawn into each frame the game presents.
-- `input.cpp`: keyboard and mouse for the page in front, and away from the game.
-- `browser.cpp`: Chromium (CEF), off screen, in a sandboxed process of its own that ends with the game. One page holds an
+- `src\core.cpp`: the interface of `x3cef.h`, the browser process, and the messages between them (two pipes; `src\shared.hpp`).
+- `src\draw.cpp`, `src\frame_hook.hpp`: the newest picture of the pages, and the cursor, drawn into each frame the game presents.
+- `src\input.cpp`: keyboard and mouse for the page in front, and away from the game.
+- `src\browser.cpp`: Chromium (CEF), off screen, in a sandboxed process of its own that ends with the game. One page holds an
   iframe for each mod's. What a page may load is decided in one place, `answer()`.
 
 ## Build

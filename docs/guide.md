@@ -1,11 +1,11 @@
 # Making a page with x3CEF
 
 x3CEF shows web pages in the game for other mods, in the way of FiveM's NUI: a page made for FiveM needs little or no
-change. `example\` is a whole mod with a page; this guide says what each part does.
+change. `examples\hello\` is a whole mod with a page; this guide says what each part does.
 
 ## The mod's side
 
-Copy `x3cef.h` into your mod. There is nothing to link, and without `x3CEF.dll` every call does nothing and returns 0.
+Copy `include\x3cef.h` into your mod. There is nothing to link, and without `x3CEF.dll` every call does nothing and returns 0.
 
 ```cpp
 #include "x3cef.h"
@@ -92,4 +92,4 @@ devtools = 1
 - `mods\x3CEF\browser.log` holds every page's `console.log`, files that were not found and requests that were refused.
 - With x3Console: `x3cef_pages`, `x3cef_reload [mod]`, `x3cef_unfocus` (when a page will not let go), `nui_devtools`.
 
-For TypeScript, copy `types\x3cef.d.ts` into your project.
+For TypeScript, copy `include\x3cef.d.ts` into your project.

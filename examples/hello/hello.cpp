@@ -1,6 +1,6 @@
 // x3cef-hello.dll: the smallest whole mod with a page. F3 opens and closes it.
 // A mod that calls the game's natives would do what loop() does on its own tick instead of a thread.
-#include "../x3cef.h"
+#include "x3cef.h"
 
 #include <stdio.h>
 

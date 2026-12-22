@@ -10,8 +10,8 @@
 
 #include "game.hpp"
 
-#include "../x3cef.h"
-#include "../x3console.h"
+#include "x3cef.h"
+#include "x3console.h"
 
 #include <iphlpapi.h>
 #include <tlhelp32.h>
