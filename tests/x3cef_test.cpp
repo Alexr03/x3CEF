@@ -325,7 +325,6 @@ static void api()
     CHECK(untrusted() >= 1);
 
     // Keyboard
-    g_input = reinterpret_cast<Input>(GetProcAddress(GetModuleHandleW(L"x3CEF.dll"), "x3cef_test_input"));
     CHECK(g_input && tap('W') == 0); // no focus: the game's
     CHECK(key('W', false) == 0);     // held as the page opens
     CHECK(x3cef_focus("tester", 1, 1) && x3cef_focused("tester") == 3 && x3cef_focused("other") == 0 && x3cef_focused(NULL) == 3);
@@ -449,24 +448,41 @@ static bool port_open()
     return open;
 }
 
-static void example()
+static void example(const char* picture)
 {
     CHECK(LoadLibraryW(L"example\\x3cef-hello.dll"));
-    g_input = reinterpret_cast<Input>(GetProcAddress(GetModuleHandleW(L"x3CEF.dll"), "x3cef_test_input"));
     CHECK(until([] { return x3cef_focus("hello", 1, 1) == 1; })); // its F3 is read from the real keyboard, so the test opens it
     x3cef_send("hello", "{\"action\":\"open\"}");
     Picture p;
     CHECK(until([&] { p = frame(true); return p.at(640, 250)[0] < 0.2f; }, 25)); // the card's black
     go_on(300);
-    for (int vk : {int{'A'}, int{'L'}, int{'E'}, int{'X'}, VK_RETURN})
+    for (int vk : {int{'V'}, int{'I'}, int{'C'}, VK_RETURN})
         tap(vk);
     go_on(500);
     point_at(600, 420);
     go_on(100);
-    save(frame(true), "frame-example.ppm");
+    save(frame(true), picture);
     tap(VK_ESCAPE);
     CHECK(until([] { return x3cef_focused(NULL) == 0; }, 5));
+    if (x3cef_remove("sky"))
+        return; // for the pictures: no red behind it
     CHECK(until([&] { return near_to(frame(true).at(640, 250), {0.5f, 0, 0}); }, 5));
+}
+
+// The README's pictures, for scripts/make-images.py: pages of four mods at once, then the example's card
+static void pictures()
+{
+    CHECK(x3cef_page("sky", "pictures-ui/sky.html", 0) && x3cef_zindex("sky", -1));
+    CHECK(x3cef_page("hud", "pictures-ui/hud.html", 0) && x3cef_page("notice", "pictures-ui/notice.html", 0));
+    CHECK(x3cef_page("shop", "pictures-ui/shop.html", 0));
+    CHECK(until([] { return x3cef_focus("shop", 1, 1) == 1; }));
+    go_on(4000);
+    point_at(560, 405);
+    go_on(500);
+    save(frame(true), "picture-pages.ppm");
+    for (const char* mod : {"shop", "hud", "notice"})
+        CHECK(x3cef_remove(mod));
+    example("picture-example.ppm");
 }
 
 static void tools()
@@ -510,15 +526,18 @@ int main(int count, char** arguments)
         CHECK(!error);
     }
     CHECK(LoadLibraryW((std::wstring(folder) + L"\\mods\\x3CEF.dll").c_str()));
+    g_input = reinterpret_cast<Input>(GetProcAddress(GetModuleHandleW(L"x3CEF.dll"), "x3cef_test_input"));
     Sleep(300); // its thread hooks the making of swap chains
-    start_game(1280, 720);
+    mode == "pictures" ? start_game(1920, 1080) : start_game(1280, 720);
     name_callbacks();
     if (mode == "api")
         api();
     else if (mode == "tools")
         tools();
     else if (mode == "example")
-        example();
+        example("frame-example.ppm");
+    else if (mode == "pictures")
+        pictures();
     else
         drawing(hdr ? "frame-hdr10.ppm" : "frame-sdr.ppm", count > 2 ? std::atoi(arguments[2]) : 0);
     if (mode != "tools")

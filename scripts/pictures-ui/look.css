@@ -1,0 +1,6 @@
+/* The x3 look, for the README's pictures. Sizes are for a 1920x1080 frame. */
+* { box-sizing: border-box; margin: 0; }
+body { height: 100vh; overflow: hidden; font: 26px "Segoe UI", sans-serif; color: #ebf0f8; }
+.panel { position: absolute; background: rgb(8 10 14 / .92); border-left: 6px solid #008cff; }
+small, .dim { color: #a3aec0; font-size: 22px; }
+b { color: #4db0ff; font-weight: 600; }

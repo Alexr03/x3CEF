@@ -1,38 +1,105 @@
-# x3CEF
+<p align="center"><img src="docs/x3cef-title.png" alt="x3CEF" width="860"></p>
 
-Web pages in GTA VI, for other mods to build their interfaces with, in the way of FiveM's NUI. Players install it because
-another mod needs it; alone it shows nothing and does not even start its browser.
+<p align="center">
+  <img src="https://img.shields.io/badge/version-0.1.0-008cff" alt="Version 0.1.0">
+  <img src="https://img.shields.io/badge/game%20build-any-008cff" alt="Any game build">
+  <img src="https://img.shields.io/badge/license-MIT-008cff" alt="MIT licence">
+</p>
 
-To make a page, read [the guide](docs/guide.md) and copy `include\x3cef.h`; `examples\hello\` is a whole mod with one.
+x3CEF lets other mods show web pages in GTA VI, in the way of FiveM's NUI: menus, HUDs and shops in HTML, CSS and
+JavaScript. Players install it because another mod needs it; alone it shows nothing and does not even start its browser.
 
-Seen working in the game on 2026-12-22 with the example mod, at 3440x1440 with HDR10 and DLSS frame generation on (Vodka).
-Only the example has run there; the rest is tested outside the game.
+<p align="center"><img src="docs/x3cef-pages.png" alt="A shop menu, a speedometer and a notice, each the page of another mod" width="860"></p>
 
-## How it works
+## What it does
 
-- `src\core.cpp`: the interface of `x3cef.h`, the browser process, and the messages between them (two pipes; `src\shared.hpp`).
-- `src\draw.cpp`, `src\frame_hook.hpp`: the newest picture of the pages, and the cursor, drawn into each frame the game presents.
-- `src\input.cpp`: keyboard and mouse for the page in front, and away from the game.
-- `src\browser.cpp`: Chromium (CEF), off screen, in a sandboxed process of its own that ends with the game. One page holds an
-  iframe for each mod's. What a page may load is decided in one place, `answer()`.
+GTA VI has no way for a mod to show a page, so each mod has to bring a drawing library or a whole browser. With x3CEF they
+share one.
 
-## Build
+- **A page for each mod.** Every mod gets one of its own over the whole game, see-through where it draws nothing.
+- **Messages both ways.** The mod sends JSON to its page; the page calls the mod with `fetch` and gets an answer.
+- **FiveM's names work.** `nui://`, `https://cfx-nui-<mod>`, `GetParentResourceName()` and `message` events are there, so a
+  page made for FiveM needs little or no change. x3CEF's own are `x3cef://<mod>` and `https://x3cef-<mod>`.
+- **Keyboard and mouse.** A page takes them from the game while it needs them, with a cursor, and gives them back.
+- **Off the internet.** A page reaches nothing but mods' files unless its mod asks for the network.
+- **Tools for authors.** Chromium's developer tools, and pages that load again when you save.
 
-Unpack CEF 156.0.35 (windows64, minimal) into `Projects\_ext_libs\cef\x`, or name its folder with `-DCEF_ROOT=`.
+## Example
 
-    cmake -B build -A x64
-    cmake --build build --config Release
-    cd build && ctest -C Release
+A form, and the mod that answers it. This is [`examples/hello`](examples/hello), shortened:
 
-`build\mods` then holds what goes in the mods folder: `x3CEF.dll` and the folder `x3CEF`.
-The tests are a game of their own with a window that is never shown; no key or click touches the desktop.
-`x3cef_test sdr 65` also runs at 3440x1440 for 65 seconds, for the costs in `x3cef.log`.
+<p align="center"><img src="docs/x3cef-code.png" alt="The code of a page and of its mod, beside the page they show" width="860"></p>
 
-## Known limits
+The pages in both pictures are drawn by x3CEF. The street behind them is a drawing, not the game.
 
-- The browser is large: about 340 MB on disk.
-- Without `X3CEF_NETWORK` the browser connects to nothing, Chromium's own calls included; `sdr` and `hdr10` check that.
-  While any page has it, Chromium may also make a call of its own to google.com.
-- Pages on textures in the world (FiveM's DUI) are not there: they need the game's textures to be found first.
-- A 10-bit picture is taken to be HDR10, as the runner's is.
-- The page is drawn on every swap chain the game presents. With DLSS frame generation the game's own is enough.
+## Install
+
+There is no release to download yet: [build it](#build-it-yourself), then
+
+1. Drag `x3CEF.dll` and the folder `x3CEF` into your runner's mods folder (make the folder if it is not there).
+2. Add the mods that use it, and start the game.
+
+To remove x3CEF, delete `x3CEF.dll`, the folder `x3CEF`, and `x3cef.ini` and `x3cef.log` beside them.
+
+It uses no addresses of the game, so it does not depend on the game's build.
+
+## For mod authors
+
+Copy [`x3cef.h`](include/x3cef.h) into your mod. There is nothing to link, and every call does nothing when x3CEF is not
+installed.
+
+```c
+#include "x3cef.h"
+
+x3cef_page("mymod", "mymod-ui/index.html", 0);      // once, on your first tick
+x3cef_on("mymod", "save", &on_save, NULL);          // the page: fetch('https://mymod/save', ...)
+x3cef_poll("mymod");                                // on every tick: your callbacks run here
+
+x3cef_send("mymod", "{\"action\":\"open\"}");       // the page: a "message" event
+x3cef_focus("mymod", 1, 1);                         // keyboard and mouse to the page
+```
+
+[The guide](docs/guide.md) has the rest: every FiveM call beside x3CEF's, the addresses, the network, developer tools.
+
+## Settings file
+
+`x3cef.ini`, beside the DLL, read when the game starts.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `devtools` | 0 | 1 opens the developer tools at `http://localhost:13172` and loads a page again when its files change. For authors: any program on the PC can use that port. |
+
+## Good to know
+
+- **Seen in the game with one mod.** The example ran at 3440x1440 with HDR10 and DLSS frame generation on (Vodka). Several
+  mods at once and the rest are tested outside the game only.
+- **It is large.** The browser takes about 340 MB on disk.
+- **Google.** While any page has the network, Chromium may make a call of its own to google.com. Without, it connects to
+  nothing.
+- **No pages on screens in the world yet.** FiveM's DUI, a page on a television or a billboard, is
+  [being looked into](docs/dui.md).
+- **Not there.** Input methods for Chinese, Japanese and Korean, file dialogs, downloads, camera and microphone.
+
+## Build it yourself
+
+Needs CMake and Visual Studio's C++ tools. Unpack CEF 156.0.35 (windows64, minimal) and name its folder:
+
+```powershell
+cmake -S . -B build -A x64 -DCEF_ROOT=<folder>
+```
+
+```powershell
+cmake --build build --config Release
+```
+
+```powershell
+ctest --test-dir build -C Release
+```
+
+`build\mods` then holds what goes in the mods folder. The tests are a game of their own that is never shown.
+[How it works](docs/how-it-works.md) says what is where. `scripts\make-images.py` draws the pictures above, no game needed.
+
+## Licence
+
+MIT. The browser is the Chromium Embedded Framework; its licence and Chromium's credits are in the folder `x3CEF`. The
+title picture is set in Chakra Petch and Barlow, and the code in JetBrains Mono, all under the SIL Open Font License 1.1.

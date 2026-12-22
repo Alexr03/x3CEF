@@ -69,6 +69,7 @@ set_target_properties(x3cef_test PROPERTIES MSVC_RUNTIME_LIBRARY MultiThreaded R
 add_custom_command(TARGET x3cef_test POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/tests/tester-ui" "${CMAKE_BINARY_DIR}/tester-ui"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/tests/other-ui" "${CMAKE_BINARY_DIR}/other-ui"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/scripts/pictures-ui" "${CMAKE_BINARY_DIR}/pictures-ui"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/tests/outside.txt" "${CMAKE_BINARY_DIR}")
 foreach(mode sdr hdr10 api tools example)
     add_test(NAME ${mode} COMMAND x3cef_test ${mode})
