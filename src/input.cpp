@@ -268,15 +268,30 @@ LRESULT CALLBACK raw(int code, WPARAM removed, LPARAM l)
     return CallNextHookEx(nullptr, code, removed, l);
 }
 
-// The thread whose window the process's raw mouse goes to, 0 if there is none.
+// The thread whose window the process's raw mouse goes to, 0 if there is none. Says when that changes: Windows sends it
+// to one window only, and whoever takes it stops another mod's camera.
 DWORD raw_mouse_thread()
 {
+    static HWND owner = nullptr;
+    static DWORD flags = ~0u;
+    auto now = [](HWND window, DWORD how) {
+        if (window == owner && how == flags)
+            return;
+        owner = window, flags = how;
+        wchar_t type[64] = L"";
+        GetClassNameW(window, type, 64);
+        say("the raw mouse goes to %ls (window %p, flags 0x%lX)", !window ? L"no window" : *type ? type : L"a window that is gone", static_cast<void*>(window), how);
+    };
     RAWINPUTDEVICE list[32];
     UINT count = 32;
     const UINT got = GetRegisteredRawInputDevices(list, &count, sizeof(RAWINPUTDEVICE));
     for (UINT i = 0; got != static_cast<UINT>(-1) && i < got; ++i)
-        if (list[i].usUsagePage == 1 && list[i].usUsage == 2)
+        if (list[i].usUsagePage == 1 && list[i].usUsage == 2) {
+            now(list[i].hwndTarget, list[i].dwFlags);
             return GetWindowThreadProcessId(list[i].hwndTarget ? list[i].hwndTarget : GetForegroundWindow(), nullptr);
+        }
+    if (got != static_cast<UINT>(-1))
+        now(nullptr, 0);
     return 0;
 }
 
@@ -297,7 +312,8 @@ DWORD WINAPI input_thread(void*)
         if (message.message != kFocusChanged && message.message != WM_TIMER)
             continue;
         const bool wanted = [] { std::lock_guard held(g_lock); return g_cursor; }();
-        const DWORD thread = wanted ? raw_mouse_thread() : 0; // looked at again while focused: its owner can change
+        const DWORD owner = raw_mouse_thread(); // looked at again and again: its owner can change
+        const DWORD thread = wanted ? owner : 0;
         if (thread == hooked)
             continue;
         if (on_raw)

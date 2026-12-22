@@ -23,6 +23,7 @@ constexpr std::uint32_t kImageSize = 0xB06D000, kBuild = 1794606036; // 1.0.2.1
 namespace at {
 constexpr std::uint32_t allocate = 0x3C052D0, deallocate = 0x3C06EF0, bind = 0x3C17F90, draw_on = 0x44C3F40, sprite = 0x3C07B10, model = 0x3C0A460;
 constexpr std::uint32_t natives_lock = 0xAAD44E0, leave_lock = 0x4D9DAB0;
+constexpr std::uint32_t targets_lock = 0x7663CC0, enter_lock = 0x4B40, only_slot = 0x765F6A8, next_slot = 0x765F6AA; // render targets
 constexpr std::uint32_t render_id = 0x9E24988;                                                           // what draw_on set last
 constexpr std::uint32_t loader = 0x78D5450, request = 0x274DD60, ready = 0x274E030, failed = 0x274E0A0, release = 0x274D7F0; // pictures in memory
 constexpr std::uint32_t lookup = 0x3C2B660, make = 0x5204E60, drop = 0x4FB0380, lock = 0x5121690, unlock = 0x4E8ABE0; // textures
@@ -87,6 +88,11 @@ constexpr std::uint32_t name32(std::string_view text)
 
 // Models that show only a part of what is drawn for them, measured from a picture of the game.
 constexpr std::pair<std::uint64_t, Area> kAreas[] = {{name64("prop_am_tv_01a"), {0, 0.25f, 1, 0.5625f}}, {name64("prop_am_tv_04b"), {0, 0.4375f, 1, 0.5625f}}};
+
+// A television lights its picture up about three times too bright for daylight, which turns light colours white:
+// measured from a picture of the game, by the same page drawn flat beside it.
+// shortcut: one value for every model and hour, a call for the mod to set it when one needs another.
+constexpr int kOnProps = 160;
 
 std::uintptr_t g_base = 0;
 
@@ -327,12 +333,47 @@ std::vector<unsigned char> black_picture(int width, int height)
 
 struct Target {
     Area area;
-    int id;
+    int id, slot; // -1: the one slot every script shares
 };
 struct Put {
     Entity entity;
     Area area;
 };
+// The native for a new render target always takes the same slot, so a second one would be drawn over the first. Here it
+// is told another: one of the 100 the game keeps for its own, numbered in fours, taken as the game takes a new one.
+constexpr std::uint16_t kSharedSlot = 32732, kLastSlot = 396;
+std::vector<std::pair<int, ULONGLONG>> g_slots; // ours, free again since then. The game may still be clearing one up.
+int new_slot(std::uint16_t* next)
+{
+    for (auto free = g_slots.begin(); free != g_slots.end(); ++free)
+        if (GetTickCount64() - free->second > 1000) {
+            const int slot = free->first;
+            g_slots.erase(free);
+            return slot;
+        }
+    if (*next > kLastSlot || *next % 4)
+        return -1;
+    *next += 4;
+    return *next - 4;
+}
+Target new_target(const Area& area, int width, int height)
+{
+    Target made{area, -1, -1};
+    void* const lock = reinterpret_cast<void*>(g_base + at::targets_lock);
+    auto* const slot = reinterpret_cast<std::uint16_t*>(g_base + at::only_slot);
+    reinterpret_cast<void (*)(void*)>(g_base + at::enter_lock)(lock);
+    if (*slot == kSharedSlot && (made.slot = new_slot(reinterpret_cast<std::uint16_t*>(g_base + at::next_slot))) >= 0)
+        *slot = static_cast<std::uint16_t>(made.slot);
+    made.id = static_cast<int>(call(at::allocate, width, height, 0x1C, 0));
+    if (made.slot >= 0) {
+        *slot = kSharedSlot;
+        if (made.id == -1)
+            g_slots.emplace_back(std::exchange(made.slot, -1), GetTickCount64());
+    }
+    reinterpret_cast<void (*)(void*)>(g_base + at::leave_lock)(lock);
+    return made;
+}
+
 // Textures no longer used: a frame on its way may still show them for a moment.
 std::vector<std::pair<void*, ULONGLONG>> g_leaving;
 void drop_old()
@@ -365,8 +406,11 @@ struct Screen {
         for (const Put& p : puts)
             for (int part = 0; part < 4; ++part)
                 call(at::bind, p.entity.a, p.entity.b, part, -1);
-        for (const Target& t : targets)
+        for (const Target& t : targets) {
             call(at::deallocate, t.id);
+            if (t.slot >= 0)
+                g_slots.emplace_back(t.slot, GetTickCount64());
+        }
         if (texture) {
             if (void** const place = place_of(dictionary, texture))
                 *place = loaded; // the loader drops its own
@@ -442,11 +486,11 @@ void take_newest(const char* name, Screen& s)
     s.cursor_y = y;
 }
 
-bool draw(const Screen& s, const Area& area)
+bool draw(const Screen& s, const Area& area, int light = 255)
 {
     if (!s.shown)
         return false;
-    call(at::sprite, s.dictionary, s.name, area.x + area.w / 2, area.y + area.h / 2, area.w, area.h, 0.0f, 255, 255, 255, 255, 0.0f, 0.0f, 1.0f, 1.0f);
+    call(at::sprite, s.dictionary, s.name, area.x + area.w / 2, area.y + area.h / 2, area.w, area.h, 0.0f, light, light, light, 255, 0.0f, 0.0f, 1.0f, 1.0f);
     return true;
 }
 
@@ -532,7 +576,7 @@ void screen_tick(const char* name)
     const int before = *reinterpret_cast<const int*>(g_base + at::render_id);
     for (const Target& t : s->targets) {
         call(at::draw_on, t.id);
-        draw(*s, t.area);
+        draw(*s, t.area, kOnProps);
     }
     call(at::draw_on, before);
 }
@@ -560,13 +604,13 @@ EXPORT int __cdecl x3cef_screen_put(const char* name, const void* entity, const 
     auto target = std::find_if(s->targets.begin(), s->targets.end(), [&](const Target& t) { return t.area == put.area; });
     if (target == s->targets.end()) {
         // A part's target is larger by as much, so that the page keeps its size on it.
-        const int id = static_cast<int>(call(at::allocate, static_cast<int>(s->width / std::max(put.area.w, 0.1f)), static_cast<int>(s->height / std::max(put.area.h, 0.1f)), 0x1C, 0));
-        if (id == -1) {
+        const Target made = new_target(put.area, static_cast<int>(s->width / std::max(put.area.w, 0.1f)), static_cast<int>(s->height / std::max(put.area.h, 0.1f)));
+        if (made.id == -1) {
             say("%s: the game has no render target left", name);
             return 0;
         }
-        say("%s: render target %d", name, id);
-        target = s->targets.insert(s->targets.end(), {put.area, id});
+        say("%s: render target %d%s", name, made.id, made.slot < 0 ? ", which every other script's is too: no slot of its own was free" : "");
+        target = s->targets.insert(s->targets.end(), made);
     }
     for (int part = 0; part < 4; ++part) // which of its parts a model shows is not told; the others are ignored
         call(at::bind, put.entity.a, put.entity.b, part, target->id);

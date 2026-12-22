@@ -70,8 +70,8 @@ const answer = await fetch(`https://${GetParentResourceName()}/save`, {
 
 ## Screens in the world
 
-A page can also go on a prop that has a screen, such as a television. It is built and tested without the game, and
-**not yet seen in it**. It needs the game's build 1.0.2.1; on another, `x3cef_screen` returns 0 and the rest works.
+A page can also go on a prop that has a screen, such as a television. It has been seen
+working in the game on some televisions. It needs the game's build 1.0.2.1; on another, `x3cef_screen` returns 0 and the rest works.
 
 ```c
 // all of this on your tick, on the game's script thread

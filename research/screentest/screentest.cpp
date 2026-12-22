@@ -357,7 +357,6 @@ void script()
         x3cef_poll(kHint);
         if (!g_row.empty())
             walk_up();
-        x3cef_screen_draw(kName, 0.02f, 0.04f, 0.2f, 0.2f); // on the player's own screen too
         if (frames >= 0 && ++frames % 30 == 0) // a web site is not told
             x3cef_send(kName, ("{\"frames\":" + std::to_string(frames) + "}").c_str());
     }

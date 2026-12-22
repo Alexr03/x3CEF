@@ -2,8 +2,9 @@
 
 Looked into on 2026-12-22, for build 1.0.2.1 under Vodka 0.8.1. Read from the executable, the native lists of VISE
 (rage.tools' names) and ScriptHook VI, and Vodka's source. A still picture on televisions has been **seen in the game**
-(2026-12-22). Live pages (`src\screens.cpp`) are tested against stand-ins and **not yet seen in the game**: their first run
-there showed nothing, for the reason in section 2, which has been changed since.
+(2026-12-22), and so have live pages (`src\screens.cpp`): a web site on televisions, walked up to and used with the mouse
+and the keyboard. That run split the page on some models and showed it too bright. Both are changed since (sections 1
+and 4), and **not yet seen in the game**.
 
 FiveM makes a page into a texture of the game's (`CREATE_DUI`, `CREATE_RUNTIME_TEXTURE_FROM_DUI_HANDLE`). A mod then
 draws that texture as a sprite on a prop's screen, or puts it in place of one of the game's own textures.
@@ -14,7 +15,7 @@ The game has natives for this. Names are guesses by others; the addresses are th
 
 | Native | Address | Arguments |
 | --- | --- | --- |
-| `_ALLOCATE_RENDER_TARGET` | `0x3C052D0` | int, int, int format, bool -> id. The phone's is 512 x 512 in format `0x1C` (RGBA8); width, then height, by the code. The fourth argument 0 takes an id from a pool |
+| `_ALLOCATE_RENDER_TARGET` | `0x3C052D0` | int, int, int format, bool -> id. The phone's is 512 x 512 in format `0x1C` (RGBA8); width, then height, by the code. The fourth argument picks a slot, see below |
 | `_UPDATE_RENDER_TARGET_ON_ENTITY` | `0x3C17F90` | entity, slot (0 to 3), id (-1 takes it away). Does nothing for a model without a screen |
 | `_GET_ENTITY_RENDER_TARGET_ID` | `0x3C1AB20` | entity, int -> id |
 | `SET_TEXT_RENDER_ID` | `0x44C3F40` | id: what is drawn next goes there |
@@ -23,6 +24,13 @@ The game has natives for this. Names are guesses by others; the addresses are th
 
 The code behind the ones for allocating, choosing the target, the entity and sprites is there (this build has natives
 that are empty). A prop shows a target only if its model has a material for one: televisions, the phone and the like.
+
+**A target's slot.** An id is a slot's number + 35. The native has two: 0 (id 35) if the fourth argument is not 0, else the
+word at `0x765F6A8`, always 32732 (id 32767). So all targets made with 0 are one, and what is drawn for one model is drawn
+over the others': that split the page. The game's own targets have slots from 4 to 396, in fours: a freed one from a ring
+(`0x765F6AC`), or a new one from the word at `0x765F6AA` (32 in a running game), under the lock at `0x7663CC0`. x3CEF
+takes a new one the same way, puts its number in the native's word for the one call, and keeps it to use again: the game does
+not take back a slot of the native's kind. With none left it falls back to the shared one, and `x3cef.log` says so.
 
 Seen in the game with a 512 x 512 target, fourth argument 0, bound to each model's slot 0:
 
@@ -60,6 +68,10 @@ Each screen is a browser of its own in the browser process, with its own size, p
 
 ## 4. Using it
 
+**Brightness.** In daylight a television shows a picture about three times too bright, so that light colours go white:
+measured from a picture of the game with the same page drawn flat beside it. What goes on a prop is therefore drawn at
+160 of 255 (`kOnProps`). Black stays a dark grey there: that is the sky on the glass, which the game adds.
+
 `x3cef_focus` gives a screen the keyboard and the mouse; the cursor is drawn into its picture, and Esc lets go. Bringing the
 camera there is the mod's part, as `research\screentest` does it: a camera of type `DEFAULT_SCRIPTED_CAMERA` (Kerosene's
 recipe), moved from the player's view to a point in front of the model, whose size `GET_MODEL_DIMENSIONS` tells. Headings
@@ -72,7 +84,7 @@ and everything else works. It also needs a tick on the game's script thread, as 
 
 ## What is left
 
-- A run in the game: `research\screentest` (`--target x3cef-screentest`), `x3cef_screentest` in x3Console, with an address
+- Another run in the game: `research\screentest` (`--target x3cef-screentest`), `x3cef_screentest` in x3Console, with an address
   for a web site. It borrows ViceHook's script thread and object spawning, which x3CEF itself does not lean on. Read
   `x3cef.log` first: "texture ready", then "first picture".
 - Sound that comes from the screen's place, and a `<select>`'s open list, which is not drawn on a screen.

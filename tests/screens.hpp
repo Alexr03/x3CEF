@@ -20,12 +20,13 @@ namespace screen_game {
 constexpr int kWidth = 320, kHeight = 180, kAcross = 384;
 char* g_game;
 bool g_locked = false, g_nothing = false, g_refuses = false;
-int g_next = 100, g_requests = 0, g_released = 0, g_writes = 0, g_made = 0, g_dropped = 0;
+int g_requests = 0, g_released = 0, g_writes = 0, g_made = 0, g_dropped = 0;
 std::map<int, std::pair<int, int>> g_targets;
 std::map<std::uint64_t, int> g_bound; // entity's first half and part -> target
 struct Sprite {
     int target;
     float x, y, w, h;
+    int light;
 };
 std::vector<Sprite> g_sprites;
 std::vector<std::uint32_t> g_memory(kAcross * kHeight);
@@ -44,6 +45,8 @@ std::uint32_t g_buckets[1] = {1};
 std::uint64_t g_key = 0;
 std::uint32_t g_name = 0;
 
+int g_targets_lock = 0;
+std::uint16_t& word(std::uint32_t at) { return *reinterpret_cast<std::uint16_t*>(g_game + at); }
 int& render_id() { return *reinterpret_cast<int*>(g_game + 0x9E24988); }
 std::uint32_t pixel(int x, int y) // 0xRRGGBB
 {
@@ -64,9 +67,13 @@ float number(std::uint64_t cell)
 void allocate(Frame* f)
 {
     CHECK(f->count == 4 && f->in[2] == 0x1C);
-    g_targets[++g_next] = {static_cast<int>(f->in[0]), static_cast<int>(f->in[1])};
-    f->out[0] = static_cast<std::uint64_t>(g_next);
+    CHECK(g_targets_lock == 1 && !f->in[3]);
+    const int id = word(0x765F6A8) + 35; // as the game does it: the same one each time, unless told another
+    g_targets[id] = {static_cast<int>(f->in[0]), static_cast<int>(f->in[1])};
+    f->out[0] = static_cast<std::uint64_t>(id);
 }
+void enter(void* lock) { CHECK(lock == g_game + 0x7663CC0 && !g_targets_lock++); }
+void leave(void* lock) { CHECK(lock == g_game + 0x7663CC0 && !--g_targets_lock); }
 void deallocate(Frame* f) { CHECK(f->count == 1 && g_targets.erase(static_cast<int>(f->in[0])) == 1); }
 void put_on(Frame* f)
 {
@@ -79,7 +86,7 @@ void draw_on(Frame* f) { render_id() = static_cast<int>(f->in[0]); }
 void sprite(Frame* f)
 {
     CHECK(f->count == 15 && f->in[0] == g_key && f->in[1] == g_name);
-    g_sprites.push_back({render_id(), number(f->in[2]), number(f->in[3]), number(f->in[4]), number(f->in[5])});
+    g_sprites.push_back({render_id(), number(f->in[2]), number(f->in[3]), number(f->in[4]), number(f->in[5]), static_cast<int>(f->in[7])});
 }
 void model(Frame* f) { f->out[0] = f->in[0] == 2 ? 0x7B6178E02AEE5083 : 1; } // 2 is a prop_am_tv_01a
 
@@ -196,7 +203,8 @@ static void screens(const std::function<bool(const std::function<bool()>&, int)>
     stand_in(0x3C052D0, &allocate), stand_in(0x3C06EF0, &deallocate), stand_in(0x3C17F90, &put_on), stand_in(0x44C3F40, &draw_on), stand_in(0x3C07B10, &sprite), stand_in(0x3C0A460, &model);
     stand_in(0x274DD60, &request), stand_in(0x274E030, &ready), stand_in(0x274E0A0, &failed), stand_in(0x274D7F0, &release);
     stand_in(0x3C2B660, &lookup), stand_in(0x5121690, &lock), stand_in(0x4E8ABE0, &unlock);
-    stand_in(0x5204E60, &make), stand_in(0x4FB0380, &drop), stand_in(0x3B530, &dictionary_at);
+    stand_in(0x5204E60, &make), stand_in(0x4FB0380, &drop), stand_in(0x3B530, &dictionary_at), stand_in(0x4B40, &enter), stand_in(0x4D9DAB0, &leave);
+    word(0x765F6A8) = 32732, word(0x765F6AA) = 32;
     *reinterpret_cast<void**>(g_game + 0xAB42F18) = g_buckets, *reinterpret_cast<std::uint32_t*>(g_game + 0xAB42F20) = 1, *reinterpret_cast<void**>(g_game + 0xAB42F08) = g_nodes;
     *reinterpret_cast<std::uint16_t*>(g_texture + 0x10) = 0x980;
     *reinterpret_cast<std::uint16_t*>(g_texture + 0x38) = kWidth;
@@ -226,7 +234,8 @@ static void screens(const std::function<bool(const std::function<bool()>&, int)>
         CHECK(g_targets.size() == 2 && g_bound[4] == g_bound[12] && g_bound[4] != g_bound[8]); // the 01a sees a part only, so it has a target of its own
         CHECK(g_targets[g_bound[4]] == std::pair(kWidth, kHeight) && g_targets[g_bound[8]] == std::pair(kWidth, kHeight * 16 / 9));
         CHECK(go_on([&] { return shown(0xFFFFFF); }));
-        CHECK(g_sprites.size() == 2 && g_sprites[0].h == 1 && g_sprites[0].y == 0.5f && g_sprites[1].y == 0.25f + 0.5625f / 2 && g_sprites[1].h == 0.5625f);
+        CHECK(g_sprites.size() == 2 && g_sprites[0].h == 1 && g_sprites[0].y == 0.5f && g_sprites[1].y == 0.25f + 0.5625f / 2 && g_sprites[1].h == 0.5625f && g_sprites[0].light == 160);
+        CHECK(word(0x765F6A8) == 32732 && !g_targets.count(32767) && word(0x765F6AA) <= 32 + 4 * 2 * 2);
         seen.clear();
         CHECK(x3cef_send("screen", "{\"colour\":\"#ff8000\"}"));
         CHECK(go_on([&] { return shown(0xFF8000) && !seen.empty(); }));
@@ -240,7 +249,7 @@ static void screens(const std::function<bool(const std::function<bool()>&, int)>
         CHECK(pointer(WM_MOUSEMOVE, -90, -40, 0) && pointer(WM_LBUTTONDOWN, 0, 0, 0) && pointer(WM_LBUTTONUP, 0, 0, 0) && tap('A') == 2);
         CHECK(go_on([&] { return seen == R"({"typed":"a"})" && pixel(70, 50) == 0 && pixel(71, 52) == 0xFFFFFF; }));
         CHECK(tap(VK_ESCAPE) == 2 && go_on([&] { return !x3cef_focused(nullptr) && pixel(70, 50) != 0; }) && tap('W') == 0);
-        CHECK(x3cef_screen_draw("screen", 0, 0, 0.5f, 0.5f) && g_sprites.back().x == 0.25f);
+        CHECK(x3cef_screen_draw("screen", 0, 0, 0.5f, 0.5f) && g_sprites.back().x == 0.25f && g_sprites.back().light == 255);
         CHECK(x3cef_screen_take("screen", &first) && !g_bound.count(4) && x3cef_screen_take("screen", nullptr) && g_bound.empty() && !x3cef_screen_take("screen", nullptr));
         x3cef_screen_put("screen", &first, nullptr);
     }
@@ -265,6 +274,14 @@ static void screens(const std::function<bool(const std::function<bool()>&, int)>
         CHECK(go_on([&] { return GetTickCount64() - start > 1500; }) && g_sprites.empty() && !x3cef_screen_draw("screen", 0, 0, 1, 1));
         *wrong = false;
     }
+    const std::uint16_t before = std::exchange(word(0x765F6AA), std::uint16_t(400)); // the game has none left: the shared one it is, once ours are used
+    for (int i = 0; i < 20; ++i) {
+        const float part[4] = {0, 0, 1, 1.0f - i * 0.01f};
+        CHECK(i || x3cef_screen("screen", "screen-ui/index.html", kWidth, kHeight, 0));
+        CHECK(x3cef_screen_put("screen", &first, part));
+    }
+    CHECK(g_targets.count(32767) && word(0x765F6A8) == 32732 && word(0x765F6AA) == 400);
+    word(0x765F6AA) = before;
     CHECK(g_made > 2 && g_dropped == g_made); // the old ones went a second after
     std::puts("screens: all as wanted");
 }
