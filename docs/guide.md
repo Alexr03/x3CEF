@@ -82,10 +82,9 @@ x3cef_send("mymod-tv", "{\"channel\":3}");                  // messages and call
 x3cef_remove("mymod-tv");
 ```
 
-A television gives off no light, so after dark its page is too dark to read. Instead, spawn one of the game's lit panels
-(`le_screen_blank_16x9`) on its glass, which `x3cef_screen_fit(&tv, fit)` measures, and use
-`x3cef_screen_panel("mymod-tv", &panel, 100)` in place of `x3cef_screen_put`; `place_panel` in `research/screentest` does the
-sums. Each panel can show a page of its own. This is new: the glow has been seen in the game, the fit and the pages of their own not yet.
+A television gives off no light, so after dark its page is too dark to read. The game stands a lit panel in front of its
+own, and so can you: spawn `le_screen_tv_16x9_02a` on the glass, which `x3cef_screen_fit(&tv, fit)` measures, and put the
+screen on the panel instead of the television. `place_panel` in `research/screentest` does the sums. Not seen in the game yet.
 
 One screen can be on many props, and with `X3CEF_NETWORK` it can be a web site. `docs/dui.md` has which models work.
 

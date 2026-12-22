@@ -138,17 +138,9 @@ static inline int x3cef_screen_put(const char* name, const void* entity, const f
     return f ? ((int(__cdecl*)(const char*, const void*, const float*))f)(name, entity, area) : 0;
 }
 
-/* Shows the screen on a prop whose material gives off light, so that it glows after dark: the game's own lit panels,
- * le_screen_blank_16x9 for one (0.53 x 0.30 m, lying on its back, its picture to the sky). `strength` is how bright: 100
- * suits the night; call it again to change it. Each prop has a page of its own, whatever others of its model show. Stand
- * one in front of a television and put nothing on the television itself. */
-static inline int x3cef_screen_panel(const char* name, const void* entity, float strength)
-{
-    FARPROC f = x3cef_export_("x3cef_screen_panel");
-    return f ? ((int(__cdecl*)(const char*, const void*, float))f)(name, entity, strength) : 0;
-}
-
-/* Where a television's glass is, to fit such a panel to it: the middle of its front as x, y and z in the model's own
+/* A television gives off no light, so its page is dark at night. The game stands a lit panel in front of its own, and so
+ * can you: spawn le_screen_tv_16x9_02a (0.532 x 0.298 m, lying on its back, its picture to the sky), put the screen on
+ * that with x3cef_screen_put, and nothing on the television. This tells where its glass is, to fit the panel to it: the middle of its front as x, y and z in the model's own
  * space (its front is to -y), how far it leans forward in radians, its width and its height in metres. 0 while the game
  * has not loaded the prop, and for a model without a screen. */
 static inline int x3cef_screen_fit(const void* entity, float out[6])

@@ -74,22 +74,25 @@ Each screen is a browser of its own in the browser process, with its own size, p
 drawn at 160 of 255 (`kOnProps`); at dusk, measured from a picture, it is as dark as a shirt beside it, and a lit sign is
 about a hundred times brighter. Its panel has the ordinary material of any prop, with no setting for light. The game's lit
 screens are panels of their own, models named `le_screen_*` ("le" also names its lamps' bulbs and tubes), whose material
-has one (`0x5EEBED48`: 6 to 666 on the lamps looked at) and two places for a picture (`0xC8E8C282`, `0xAD65ABA5`). They
-have no render target. `le_screen_blank_16x9` is 0.532 x 0.298 m and lies on its back, picture to the sky; its three
-materials all give off light, at 1. Standing one up over a television with our texture in those places, by the game's own
-setter (`0x4F66840`; it takes the texture's view, at `+0x28` of the texture, not the texture), and the light at 100
-(`0x4F96890`) **looks right at night in the game**. A lamp in front of the television lights the page too, but leaves a
-white spot on the glass.
+has one (`0x5EEBED48`: 6 to 666 on the lamps looked at).
 
-`x3cef_screen_panel` does that. **A page for each**: a model's materials are shared by every prop of it, so changing those
-shows one page on all. The game has a function that gives one prop a copy (`0x953A00`, called with what `+0x28` of the prop
-points at; bit `0x10` at `+0x127` says it has one, `0x5094FA0` finds it, which the drawing code asks, `0x5238060` drops it,
-as does the prop's end). Its render targets on props use it. Not seen on a panel in the game yet.
+**How the game does it**, read from the running game in the Rusty Anchor, a bar with televisions on: the televisions are the
+same `prop_am_tv_03b` and `04a`, and two centimetres or less in front of the glass of each stands a `le_screen_tv_16x9_02a`
+or `_03a`, a prop of its own, 0.532 x 0.298 m, turned up from lying on its back and scaled to the glass (1.83 for the
+`03b`, 2.32 for the `04a`). That model does take a picture: its record names material 0 and setting 6, `EmissiveTexture`.
+Each panel had materials of its own (`0x953A00` makes the copy), with a 1280 x 720 picture, the same on all of them, in
+that one place; the light stayed at the model's 1.
+
+So x3CEF does the same: `x3cef_screen_put` on such a panel, drawn in full (255), and nothing on the television. Each
+screen has a render target of its own, so each panel can show another page. **Not seen in the game yet with this model.**
+`le_screen_blank_16x9` names no material, so it takes no picture that way; changing its materials by hand, with the light
+at 100, looked right at night, but one page showed on all of them. A lamp in front of the television
+(`DRAW_LIGHT_WITH_RANGE`) leaves a white spot on the glass.
 
 **Fitting it**: `x3cef_screen_fit` reads the television's glass from its model: the mesh (`+0x50` of the drawable) lists its
 parts, each with a material's number and a box, and the record that says which materials take a picture names the glass
-first. `prop_am_tv_02b` hangs from a ceiling and leans forward 0.18; the box gives how far, not which way. Not seen in the
-game yet. Nothing is put on the television itself then: its own page would show behind.
+first. It agrees with where the game puts its own on the `03b` to 4 mm. `prop_am_tv_02b` hangs from a ceiling and leans
+forward 0.18; the box gives how far, not which way.
 
 `x3cef_focus` gives a screen the keyboard and the mouse; the cursor is drawn into its picture, and Esc lets go. Bringing the
 camera there is the mod's part, as `research\screentest` does it: a camera of type `DEFAULT_SCRIPTED_CAMERA` (Kerosene's

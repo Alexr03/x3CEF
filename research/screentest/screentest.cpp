@@ -5,7 +5,6 @@
 //               x3cef_screentest 2     the same with the other models
 //               x3cef_screentest https://strp.games https://example.com   web sites instead, one after the other along the row
 //               x3cef_screentest turn  the row faces the other way
-//               x3cef_screentest glow 100   how bright they are
 //               x3cef_screentest off   takes the pages away (the televisions stay)
 // In front of one, E moves the camera to it and gives its page the keyboard and the mouse, until Esc.
 // Each step goes to x3cef-screentest.log before it is made.
@@ -165,11 +164,11 @@ struct Television {
 };
 std::vector<Television> g_row;
 std::vector<std::string> g_pages; // the screens there are
-float g_facing = 0, g_strength = 100;
+float g_facing = 0;
 
 // One of the game's own lit panels, stood up on a television's glass and as large as that. It lies on its back in its
 // own space, its picture to the sky, a centimetre below its middle.
-constexpr const char* kPanel = "le_screen_blank_16x9";
+constexpr const char* kPanel = "le_screen_tv_16x9_02a";
 void place_panel(Television& tv)
 {
     const float size = std::max(tv.width / 0.532f, tv.height / 0.298f); // its picture's own size; what is over goes under the frame
@@ -191,7 +190,7 @@ void show_pages()
         Television& tv = g_row[i];
         tv.page = g_pages[i % g_pages.size()];
         const bool lit = tv.panel.a | tv.panel.b;
-        const int put = lit ? x3cef_screen_panel(tv.page.c_str(), &tv.panel, g_strength) : x3cef_screen_put(tv.page.c_str(), &tv.entity, nullptr);
+        const int put = x3cef_screen_put(tv.page.c_str(), lit ? &tv.panel : &tv.entity, nullptr);
         say("television %zu: %s on its %s: %d", i + 1, tv.page.c_str(), lit ? "panel" : "own screen", put);
     }
 }
@@ -386,7 +385,7 @@ void script()
     if (!good)
         say("not the game this was written for: it does nothing");
     for (int frames = 0; good; vh_wait(0)) {
-        if (!commands && (commands = x3console_register("x3cef_screentest", "[1|2|https://... https://...|turn|glow <strength>|off]", "live pages on a row of televisions in front of you", &ask, nullptr) != 0))
+        if (!commands && (commands = x3console_register("x3cef_screentest", "[1|2|https://... https://...|turn|off]", "live pages on a row of televisions in front of you", &ask, nullptr) != 0))
             say("ready: x3cef_screentest in x3Console");
         std::string asked;
         {
@@ -414,10 +413,6 @@ void script()
             }
             show_pages();
             answer("the row is turned");
-        } else if (asked.starts_with("glow")) {
-            std::sscanf(asked.c_str(), "glow %f", &g_strength);
-            show_pages();
-            answer("strength " + std::to_string(static_cast<int>(g_strength)));
         } else if (site || asked == "1" || asked == "2") {
             frames = site ? -1 : 0;
             x3cef_page(kHint, "x3cef-screentest-ui/hint.html", 0);
@@ -435,7 +430,7 @@ void script()
             show_pages();
             answer(std::to_string(g_pages.size()) + (g_pages.size() == 1 ? " page on " : " pages on ") + std::to_string(g_row.size()) + " televisions");
         } else if (!asked.empty()) {
-            answer("x3cef_screentest, then 1, 2, an address (https://...), turn, glow or off");
+            answer("x3cef_screentest, then 1, 2, an address (https://...), turn or off");
         }
         for (const std::string& page : g_pages)
             x3cef_poll(page.c_str());
