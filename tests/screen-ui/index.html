@@ -1,12 +1,16 @@
 <!doctype html>
 <style>body{margin:0;background:#102030}div{position:absolute;width:20px;height:20px}</style>
 <div style="left:0;top:0;background:#f00"></div><div style="right:0;top:0;background:#0f0"></div><div style="left:0;bottom:0;background:#00f"></div><div id="sent" style="right:0;bottom:0;background:#fff"></div>
+<input id="box" style="position:absolute;left:60px;top:40px;width:60px;height:20px"><a id="link" target="_blank" style="position:absolute;left:60px;top:100px;width:60px;height:20px"></a>
 <script>
+const say = what => fetch(`https://${GetParentResourceName()}/seen`, {method: 'POST', body: JSON.stringify(what)});
+box.oninput = () => say({typed: box.value});
 addEventListener('message', async e => {
   if (e.data.go) return location = e.data.go;
+  if (e.data.link) return link.href = e.data.link, say({link: true});
   document.getElementById('sent').style.background = e.data.colour;
   const outside = await fetch(`http://127.0.0.1:9/`, {mode: 'no-cors'}).then(() => 'reached', () => 'refused');
   const stranger = await fetch('https://tester/echo', {method: 'POST', body: '{}'}).then(r => r.status, () => 'refused');
-  fetch(`https://${GetParentResourceName()}/seen`, {method: 'POST', body: JSON.stringify({outside, stranger, calls: typeof RTCPeerConnection})});
+  say({outside, stranger, calls: typeof RTCPeerConnection});
 });
 </script>

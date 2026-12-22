@@ -2,7 +2,8 @@
 
 Looked into on 2026-12-22, for build 1.0.2.1 under Vodka 0.8.1. Read from the executable, the native lists of VISE
 (rage.tools' names) and ScriptHook VI, and Vodka's source. A still picture on televisions has been **seen in the game**
-(2026-12-22); live pages (`src\screens.cpp`) are built and tested against stand-ins, and **not yet seen in the game**.
+(2026-12-22). Live pages (`src\screens.cpp`) are tested against stand-ins and **not yet seen in the game**: their first run
+there showed nothing, for the reason in section 2, which has been changed since.
 
 FiveM makes a page into a texture of the game's (`CREATE_DUI`, `CREATE_RUNTIME_TEXTURE_FROM_DUI_HANDLE`). A mod then
 draws that texture as a sprite on a prop's screen, or puts it in place of one of the game's own textures.
@@ -39,12 +40,16 @@ Seen in the game with a 512 x 512 target, fourth argument 0, bound to each model
   a dictionary under a name we choose, which sprites can use. ScriptHook VI has done this under Vodka
   (`src/games/gta6/vi_ui_texture.h`, GPL-3.0: facts only). It takes a few frames for each picture.
 - **New pixels in it.** The game locks a texture (`tex_lock`, `0x5121690`), writes and unlocks it (`tex_unlock`,
-  `0x4E8ABE0`). At the unlock of a write lock Vodka sends the whole texture to the card. The sprite's lookup
-  (`0x44FB010`, dictionary and name -> texture) gives the texture to lock. The lock is 64 bytes: `+0x30` the texture,
-  `+0x38` the level, `+0x3C` the mode (2 writes); it answers with the memory at `+0` and the row length at `+8`.
-- **Its order.** The memory is in the console's tiled order. x3CEF does not compute it: the first picture it gives the
-  loader has a number for each pixel, and reading the texture back shows where each has gone. The browser then paints in
-  that order, and the game's side only copies.
+  `0x4E8ABE0`). At the unlock of a write lock Vodka sends the whole texture to the card. The lock is 64 bytes: `+0x30`
+  the texture, `+0x38` the level, `+0x3C` the mode (2 writes); it answers with the memory at `+0`, the row length at `+8`
+  and the size at `+0x18`.
+- **A loaded picture cannot be locked.** The loader makes its texture over memory of its own (`+0x18` of the texture) with
+  no Direct3D resource (`+0x20` is null), and the lock calls that resource: it faults. This is why the first run was blank.
+- **One that can.** For the planes of its videos (`0x33A63C7`) the game calls the same function as the loader
+  (`0x5204E60`), but with 3 for the kind of memory and 1 for the seventh argument, which gives the texture a resource. With 0
+  in byte 8 of the description its pixels lie in rows. x3CEF makes one like that (format 28, RGBA8).
+- **Its name.** x3CEF gives the loader a black picture, finds the dictionary the loader registered for it (the lookup's own
+  tables, `0x3C2B660`), and puts its texture in that one's place; before the picture is released it puts the first back.
 - **Not this way:** copying straight into Vodka's own Direct3D texture is quicker, but Vodka moves, pools and drops its
   textures as it likes, and tells mods nothing of it.
 
@@ -53,6 +58,13 @@ Seen in the game with a 512 x 512 target, fourth argument 0, bound to each model
 Each screen is a browser of its own in the browser process, with its own size, painted into ordinary memory
 (`OnPaint`), so the pixels are where the game's processor can take them. 1280 x 720 is 3.7 MB for each change.
 
+## 4. Using it
+
+`x3cef_focus` gives a screen the keyboard and the mouse; the cursor is drawn into its picture, and Esc lets go. Bringing the
+camera there is the mod's part, as `research\screentest` does it: a camera of type `DEFAULT_SCRIPTED_CAMERA` (Kerosene's
+recipe), moved from the player's view to a point in front of the model, whose size `GET_MODEL_DIMENSIONS` tells. Headings
+and `SET_CAM_ROT` are radians in this build (the code takes their sine as they come); the angle of view is in degrees.
+
 ## What it asks of x3CEF
 
 Pages over the game need no address of the game's; this does. It must stand apart: on another build the screens are off
@@ -60,9 +72,9 @@ and everything else works. It also needs a tick on the game's script thread, as 
 
 ## What is left
 
-- One run in the game: `research\screentest` (`--target x3cef-screentest`), `x3cef_screentest` in x3Console. It borrows
-  ViceHook's script thread and object spawning, which x3CEF itself does not lean on. Read `x3cef.log` first: it says
-  whether the texture was made and its order understood.
-- Mouse and sound: FiveM's `SEND_DUI_MOUSE_*`, and sound that comes from the screen's place.
+- A run in the game: `research\screentest` (`--target x3cef-screentest`), `x3cef_screentest` in x3Console, with an address
+  for a web site. It borrows ViceHook's script thread and object spawning, which x3CEF itself does not lean on. Read
+  `x3cef.log` first: "texture ready", then "first picture".
+- Sound that comes from the screen's place, and a `<select>`'s open list, which is not drawn on a screen.
 - Putting a page in place of one of the game's textures by name (`ADD_REPLACE_TEXTURE`), for billboards and shop signs,
   which have no target of their own. Not looked for yet.

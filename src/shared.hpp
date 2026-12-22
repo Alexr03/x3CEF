@@ -11,7 +11,7 @@
 #include <string_view>
 #include <vector>
 
-constexpr std::uint32_t kMagic = 0x32463358; // "X3F2": change it when the layout below changes
+constexpr std::uint32_t kMagic = 0x33463358; // "X3F3": change it when the layout below changes
 constexpr int kSlots = 5;                     // one newest, one being drawn, up to three the GPU may still read
 
 struct Shared {
@@ -24,23 +24,17 @@ struct Shared {
 };
 static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
 
-// A page on a screen in the world: painted into ordinary memory, in the order the game keeps the texture's pixels.
-// The block, then from kScreenHead on: for each pixel its place in the texture (4 bytes), and three pictures.
+// A page on a screen in the world: painted into ordinary memory, from which the game's side fills a texture.
+// The block, then from kScreenHead on three pictures, each in rows of red, green, blue, 255.
 struct ScreenBlock {
-    std::atomic<std::uint32_t> ordered; // the game's side has filled in the order, `size` and `swapped`
-    std::atomic<std::uint32_t> latest;  // count << 2 | picture; 0: none yet
-    std::atomic<std::uint32_t> held;    // 1 + the picture the game is reading, or 0
-    std::uint32_t size, swapped;        // the texture's bytes; whether red comes first in it
+    std::atomic<std::uint32_t> latest; // count << 2 | picture; 0: none yet
+    std::atomic<std::uint32_t> held;   // 1 + the picture the game is reading, or 0
 };
 constexpr std::size_t kScreenHead = 4096;
 constexpr int kScreenLeast = 16, kScreenMost = 2048;
-inline std::uint32_t screen_bytes(int width, int height) { return static_cast<std::uint32_t>(((width + 127) & ~127) * ((height + 127) & ~127) * 4); } // tiles fill whole blocks
-inline std::size_t screen_block_bytes(int width, int height) { return kScreenHead + static_cast<std::size_t>(width) * height * 4 + 3 * static_cast<std::size_t>(screen_bytes(width, height)); }
-inline std::uint32_t* screen_order(ScreenBlock* block) { return reinterpret_cast<std::uint32_t*>(reinterpret_cast<char*>(block) + kScreenHead); }
-inline unsigned char* screen_picture(ScreenBlock* block, int width, int height, std::uint32_t picture)
-{
-    return reinterpret_cast<unsigned char*>(screen_order(block)) + static_cast<std::size_t>(width) * height * 4 + static_cast<std::size_t>(picture) * screen_bytes(width, height);
-}
+inline std::size_t screen_bytes(int width, int height) { return static_cast<std::size_t>(width) * height * 4; }
+inline std::size_t screen_block_bytes(int width, int height) { return kScreenHead + 3 * screen_bytes(width, height); }
+inline unsigned char* screen_picture(ScreenBlock* block, int width, int height, std::uint32_t picture) { return reinterpret_cast<unsigned char*>(block) + kScreenHead + picture * screen_bytes(width, height); }
 
 // "Local\x3cef-<game's process>-<what>". A generation of textures has one size; a new size makes a new one.
 inline std::wstring shared_name(unsigned long game, const wchar_t* what, unsigned generation = 0, int slot = 0)
@@ -56,7 +50,7 @@ enum class Kind : char {
     // to the browser
     page = 'P',     // mod, folder, file or address, flags, z; for a screen in the world its number, width, height
     remove = 'R',   // mod
-    order = 'Z',    // mod, z; for a screen: its texture is there
+    order = 'Z',    // mod, z
     message = 'M',  // mod, JSON
     answer = 'A',   // call, status, JSON
     focus = 'F',    // mod or "", keyboard, cursor

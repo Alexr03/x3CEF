@@ -1,4 +1,4 @@
-// Pages on screens in the world: the game's side. Each has a texture of the game's, into which the browser's newest
+// Pages on screens in the world: the game's side. Each has a texture made by the game, into which the browser's newest
 // picture is copied, and draws it onto the props it was put on. The rest of x3CEF needs nothing of the game's; this
 // calls its functions at fixed addresses, so on another build it is off and says so. How each was found: docs/dui.md.
 // Everything that touches the game runs inside the mod's x3cef_poll, x3cef_screen_put and so on, on its tick.
@@ -25,7 +25,8 @@ constexpr std::uint32_t allocate = 0x3C052D0, deallocate = 0x3C06EF0, bind = 0x3
 constexpr std::uint32_t natives_lock = 0xAAD44E0, leave_lock = 0x4D9DAB0;
 constexpr std::uint32_t render_id = 0x9E24988;                                                           // what draw_on set last
 constexpr std::uint32_t loader = 0x78D5450, request = 0x274DD60, ready = 0x274E030, failed = 0x274E0A0, release = 0x274D7F0; // pictures in memory
-constexpr std::uint32_t lookup = 0x3C2B660, lock = 0x5121690, unlock = 0x4E8ABE0;                        // textures
+constexpr std::uint32_t lookup = 0x3C2B660, make = 0x5204E60, drop = 0x4FB0380, lock = 0x5121690, unlock = 0x4E8ABE0; // textures
+constexpr std::uint32_t buckets = 0xAB42F18, bucket_count = 0xAB42F20, nodes = 0xAB42F08, dictionaries = 0xAB42E88, dictionary_at = 0x3B530; // where they are found by name
 }
 
 struct Entity {
@@ -144,7 +145,7 @@ struct Lock {
     std::uint32_t size, pad[5];
     void* texture;
     std::uint32_t level;
-    unsigned char mode, end[3]; // 1 reads, 2 writes
+    unsigned char mode, end[3]; // 2 writes
 };
 static_assert(sizeof(Lock) == 64 && offsetof(Lock, texture) == 0x30 && offsetof(Lock, mode) == 0x3C);
 
@@ -194,30 +195,91 @@ void* texture(std::uint64_t dictionary, std::uint32_t name, int width, int heigh
     }
 }
 
-// Copies between a texture's memory and `bytes`; how many, 0 when it could not be locked.
-std::uint32_t copy(void* of, unsigned char* bytes, std::uint32_t most, bool write)
+// Where the dictionary of that name keeps its only texture; null if that is not `texture`.
+void** place_of(std::uint64_t dictionary, void* texture)
 {
+    struct Node {
+        std::uint64_t key;
+        std::uint32_t index, next;
+    };
+    struct Dictionary {
+        char head[0x30];
+        void** textures;
+        std::uint16_t count;
+    };
     __try {
-        Lock lock{};
-        lock.texture = of;
-        lock.mode = write ? 2 : 1;
-        if (!reinterpret_cast<bool (*)(Lock*)>(g_base + at::lock)(&lock) || !lock.memory)
-            return 0;
-        const std::uint32_t size = lock.size < most ? lock.size : most;
-        __try {
-            write ? std::memcpy(lock.memory, bytes, size) : std::memcpy(bytes, lock.memory, size);
-        } __finally {
-            reinterpret_cast<void (*)(Lock*)>(g_base + at::unlock)(&lock);
-        }
-        return lock.size > most ? 0 : size;
+        std::uint32_t at = (*reinterpret_cast<std::uint32_t**>(g_base + at::buckets))[dictionary % *reinterpret_cast<std::uint32_t*>(g_base + at::bucket_count)];
+        const Node* const nodes = *reinterpret_cast<const Node**>(g_base + at::nodes);
+        while (at != ~0u && nodes[at].key != dictionary)
+            at = nodes[at].next;
+        if (at == ~0u)
+            return nullptr;
+        Dictionary** const found = reinterpret_cast<Dictionary** (*)(void*, std::uint32_t)>(g_base + at::dictionary_at)(reinterpret_cast<void*>(g_base + at::dictionaries), nodes[at].index);
+        return found && *found && (*found)->count == 1 && (*found)->textures[0] == texture ? (*found)->textures : nullptr;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return 0;
+        return nullptr;
     }
 }
 
-// A PNG, not compressed, whose every pixel says which it is: read back from the texture's memory it shows in what
-// order the game keeps the pixels.
-std::vector<unsigned char> numbered(int width, int height)
+// A texture to write into, in rows, made as the game makes the ones it plays its own videos in: a loaded picture's
+// cannot be locked. Null for none.
+void* make_texture(int width, int height, const void* pixels)
+{
+    struct {
+        std::uint16_t width, height, depth;
+        unsigned char kind, format, tiling, samples, levels, rest[5];
+    } const what{static_cast<std::uint16_t>(width), static_cast<std::uint16_t>(height), 1, 1, 28, 0, 0, 1, {}}; // 28: red, green, blue, alpha
+    static_assert(sizeof what == 16);
+    struct {
+        const void* pixels;
+        std::uint64_t size, none[4];
+    } const first{pixels, screen_bytes(width, height), {}};
+    alignas(16) const float clear[4]{};
+    __try {
+        return reinterpret_cast<void* (*)(void*, const void*, unsigned char, int, const void*, int, unsigned char, const void*, void*, void*)>(g_base + at::make)(nullptr, &what, 3, 2, &first, 8, 1, clear, nullptr, nullptr);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return nullptr;
+    }
+}
+void drop_texture(void* texture)
+{
+    __try {
+        reinterpret_cast<void (*)(void*)>(g_base + at::drop)(texture);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
+constexpr const char* kArrow[] = {"X", "XX", "X.X", "X..X", "X...X", "X....X", "X.....X", "X......X", "X.......X", "X........X", "X.........X", "X......XXXXX", "X...X..X", "X..XX..X", "X.X  X..X", "XX   X..X", "X     X..X", "      X..X", "       XX"};
+
+// Fills the texture with a picture, and the player's cursor on it if x is not negative. Null, or what went wrong.
+const char* fill(void* texture, const unsigned char* picture, int width, int height, int x, int y)
+{
+    __try {
+        Lock lock{};
+        lock.texture = texture;
+        lock.mode = 2;
+        if (!reinterpret_cast<bool (*)(Lock*)>(g_base + at::lock)(&lock))
+            return "it could not be locked";
+        const std::uint32_t row = static_cast<std::uint32_t>(width) * 4;
+        const bool fits = lock.memory && lock.row >= row && lock.size >= static_cast<std::uint64_t>(lock.row) * (height - 1) + row;
+        __try {
+            for (int line = 0; fits && line < height; ++line)
+                std::memcpy(lock.memory + static_cast<std::size_t>(line) * lock.row, picture + static_cast<std::size_t>(line) * row, row);
+            for (int down = 0; fits && x >= 0 && down < static_cast<int>(std::size(kArrow)) && y + down < height; ++down)
+                for (int across = 0; kArrow[down][across] && x + across < width; ++across)
+                    if (kArrow[down][across] != ' ')
+                        std::memset(lock.memory + static_cast<std::size_t>(y + down) * lock.row + (x + across) * 4, kArrow[down][across] == 'X' ? 0 : 255, 3);
+        } __finally {
+            reinterpret_cast<void (*)(Lock*)>(g_base + at::unlock)(&lock);
+        }
+        return fits ? nullptr : "its memory is not as large as it should be";
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return "the game faulted";
+    }
+}
+
+// A black PNG, not compressed.
+std::vector<unsigned char> black_picture(int width, int height)
 {
     static const auto table = [] {
         std::array<std::uint32_t, 256> t{};
@@ -248,26 +310,16 @@ std::vector<unsigned char> numbered(int width, int height)
     big(head, static_cast<std::uint32_t>(height));
     head.insert(head.end(), {8, 6, 0, 0, 0}); // 8 bits, RGBA
     chunk("IHDR", head);
-    std::vector<unsigned char> rows;
-    rows.reserve(static_cast<std::size_t>(height) * (1 + width * 4));
-    for (int y = 0, n = 0; y < height; ++y) {
-        rows.push_back(0);
-        for (int x = 0; x < width; ++x, ++n)
-            rows.insert(rows.end(), {static_cast<unsigned char>(n >> 16), static_cast<unsigned char>(n >> 8), static_cast<unsigned char>(n), 255});
-    }
+    const std::size_t size = static_cast<std::size_t>(height) * (1 + width * 4); // each row's filter, 0, and its pixels, 0
     std::vector<unsigned char> stream{0x78, 0x01};
-    stream.reserve(rows.size() + rows.size() / 65535 * 5 + 16);
-    std::uint32_t a = 1, b = 0;
-    for (std::size_t from = 0; from < rows.size();) {
-        const std::size_t length = std::min<std::size_t>(65535, rows.size() - from);
-        stream.insert(stream.end(), {static_cast<unsigned char>(from + length == rows.size()), static_cast<unsigned char>(length), static_cast<unsigned char>(length >> 8),
-                                     static_cast<unsigned char>(~length), static_cast<unsigned char>(~length >> 8)});
-        stream.insert(stream.end(), rows.begin() + static_cast<std::ptrdiff_t>(from), rows.begin() + static_cast<std::ptrdiff_t>(from + length));
+    for (std::size_t from = 0; from < size;) {
+        const std::size_t length = std::min<std::size_t>(65535, size - from);
         from += length;
+        stream.insert(stream.end(), {static_cast<unsigned char>(from == size), static_cast<unsigned char>(length), static_cast<unsigned char>(length >> 8), static_cast<unsigned char>(~length),
+                                     static_cast<unsigned char>(~length >> 8)});
+        stream.resize(stream.size() + length);
     }
-    for (const unsigned char byte : rows)
-        a = (a + byte) % 65521, b = (b + a) % 65521;
-    big(stream, b << 16 | a);
+    big(stream, static_cast<std::uint32_t>(size % 65521) << 16 | 1);
     chunk("IDAT", stream);
     chunk("IEND", {});
     return out;
@@ -281,6 +333,18 @@ struct Put {
     Entity entity;
     Area area;
 };
+// Textures no longer used: a frame on its way may still show them for a moment.
+std::vector<std::pair<void*, ULONGLONG>> g_leaving;
+void drop_old()
+{
+    std::erase_if(g_leaving, [now = GetTickCount64()](const auto& old) {
+        if (now - old.second < 1000)
+            return false;
+        drop_texture(old.first);
+        return true;
+    });
+}
+
 struct Screen {
     int id = 0, width = 0, height = 0;
     HANDLE section = nullptr;
@@ -289,10 +353,10 @@ struct Screen {
     std::uint64_t dictionary = 0;
     std::uint32_t name = 0;
     int slot = -1;
-    void* texture = nullptr;
+    void *loaded = nullptr, *texture = nullptr; // the loader's, and ours, which stands in its place
     enum { asked, live, broken } now = asked;
-    bool swapped = false; // red first in the texture
     std::uint32_t shown = 0;
+    int cursor_x = -1, cursor_y = -1; // as drawn
     std::vector<Target> targets;
     std::vector<Put> puts;
 
@@ -303,6 +367,11 @@ struct Screen {
                 call(at::bind, p.entity.a, p.entity.b, part, -1);
         for (const Target& t : targets)
             call(at::deallocate, t.id);
+        if (texture) {
+            if (void** const place = place_of(dictionary, texture))
+                *place = loaded; // the loader drops its own
+            g_leaving.emplace_back(texture, GetTickCount64());
+        }
         if (slot >= 0)
             let_go(slot);
         if (block)
@@ -320,58 +389,57 @@ Screen* find(const char* name)
     return found == g_screens.end() ? nullptr : found->second.get();
 }
 
-// Waits for the texture and learns its order.
+// Waits for the loader, which gives the screen a name to be drawn by, and puts a texture of ours under it.
 void prepare(const std::string& name, Screen& s)
 {
     const int now = state(s.slot);
     if (!now)
         return;
     s.now = Screen::broken;
+    s.png = {};
     unsigned was[5]{};
-    s.texture = now > 0 ? texture(s.dictionary, s.name, s.width, s.height, was) : nullptr;
-    if (!s.texture) {
-        say("%s: the game made no texture for it (state %d; flags 0x%X, %u x %u, format %u, %u levels)", name.c_str(), now, was[0], was[1], was[2], was[3], was[4]);
+    s.loaded = now > 0 ? texture(s.dictionary, s.name, s.width, s.height, was) : nullptr;
+    void** const place = s.loaded ? place_of(s.dictionary, s.loaded) : nullptr;
+    if (!place) {
+        say("%s: the game made no texture for it (state %d; flags 0x%X, %u x %u, format %u, %u levels): nothing will show", name.c_str(), now, was[0], was[1], was[2], was[3], was[4]);
         return;
     }
-    const std::uint32_t most = screen_bytes(s.width, s.height), pixels = static_cast<std::uint32_t>(s.width * s.height);
-    std::vector<unsigned char> memory(most);
-    const std::uint32_t size = copy(s.texture, memory.data(), most, false);
-    std::uint32_t* const order = screen_order(s.block);
-    for (const bool swapped : {false, true}) {
-        std::fill_n(order, pixels, ~0u);
-        std::uint32_t found = 0;
-        for (std::uint32_t i = 0; i < size / 4; ++i) {
-            const unsigned char* p = memory.data() + i * 4;
-            const std::uint32_t n = swapped ? static_cast<std::uint32_t>(p[0] << 16 | p[1] << 8 | p[2]) : static_cast<std::uint32_t>(p[2] << 16 | p[1] << 8 | p[0]);
-            if (p[3] == 255 && n < pixels && order[n] == ~0u)
-                order[n] = i, ++found;
-        }
-        if (found != pixels)
-            continue;
-        s.block->size = size;
-        s.block->swapped = swapped;
-        s.block->ordered = 1;
-        to_browser(wire(Kind::order, name, 0));
-        s.now = Screen::live;
-        s.png = {};
-        say("%s: texture ready, format %u, %u bytes, %s", name.c_str(), was[3], size, order[pixels - 1] == pixels - 1 && order[s.width] == static_cast<std::uint32_t>(s.width) ? "in rows" : "in tiles");
+    const std::vector<unsigned char> black(screen_bytes(s.width, s.height));
+    void* const ours = make_texture(s.width, s.height, black.data());
+    if (const char* const wrong = ours ? fill(ours, black.data(), s.width, s.height, -1, 0) : "the game made none") {
+        say("%s: no texture to write into: %s: nothing will show", name.c_str(), wrong);
+        if (ours)
+            drop_texture(ours);
         return;
     }
-    say("%s: the texture's order was not understood (format %u, %u bytes): nothing will show", name.c_str(), was[3], size);
+    *place = s.texture = ours;
+    s.now = Screen::live;
+    say("%s: texture ready", name.c_str());
 }
 
-void take_newest(Screen& s)
+void take_newest(const char* name, Screen& s)
 {
+    int x = -1, y = -1;
+    input_screen_cursor(s.id, x, y);
     std::uint32_t latest = s.block->latest;
-    if (latest == s.shown)
+    if (!latest || (latest == s.shown && x == s.cursor_x && y == s.cursor_y))
         return;
     do {
         latest = s.block->latest;
         s.block->held = (latest & 3) + 1;
     } while (s.block->latest != latest); // the browser may have moved on before it saw the hold
-    if (copy(s.texture, screen_picture(s.block, s.width, s.height, latest & 3), s.block->size, true))
-        s.shown = latest;
+    const char* const wrong = fill(s.texture, screen_picture(s.block, s.width, s.height, latest & 3), s.width, s.height, x, y);
     s.block->held = 0;
+    if (wrong) {
+        say("%s: its texture could not be filled: %s", name, wrong);
+        s.now = Screen::broken;
+        return;
+    }
+    if (!s.shown)
+        say("%s: first picture", name);
+    s.shown = latest;
+    s.cursor_x = x;
+    s.cursor_y = y;
 }
 
 bool draw(const Screen& s, const Area& area)
@@ -425,7 +493,7 @@ int screen_make(const std::string& name, int width, int height)
     const std::string own = "x3cef_" + std::to_string(s->id);
     s->dictionary = name64(own);
     s->name = name32(own);
-    s->png = numbered(width, height);
+    s->png = black_picture(width, height);
     Picture picture{};
     picture.key = s->dictionary;
     own.copy(picture.name, 14);
@@ -453,11 +521,12 @@ void screen_tick(const char* name)
     Screen* const s = find(name);
     if (!s)
         return;
+    drop_old();
     if (s->now == Screen::asked)
         prepare(name, *s);
     if (s->now != Screen::live)
         return;
-    take_newest(*s);
+    take_newest(name, *s);
     if (!s->shown || s->targets.empty())
         return;
     const int before = *reinterpret_cast<const int*>(g_base + at::render_id);

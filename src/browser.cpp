@@ -699,17 +699,33 @@ public:
         if (browser_)
             browser_->ReloadIgnoreCache();
     }
-    void paint_again()
+    void focus(bool on)
     {
-        if (browser_)
-            browser_->GetHost()->Invalidate(PET_VIEW);
+        focused_ = on;
+        if (!browser_)
+            return;
+        browser_->GetHost()->SetFocus(on);
+        if (!on)
+            browser_->GetHost()->SendMouseMoveEvent(CefMouseEvent(), true);
     }
+    CefRefPtr<CefBrowserHost> host() const { return browser_ ? browser_->GetHost() : nullptr; }
 
     void OnAfterCreated(CefRefPtr<CefBrowser> browser) override
     {
         browser_ = browser;
         if (closed_)
             close();
+        else if (focused_)
+            focus(true);
+    }
+    // There is no room for a second window: what the player opens in one comes here.
+    bool OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, int, const CefString& url, const CefString&, cef_window_open_disposition_t, bool clicked, const CefPopupFeatures&,
+                       CefWindowInfo&, CefRefPtr<CefClient>&, CefBrowserSettings&, CefRefPtr<CefDictionaryValue>&, bool*) override
+    {
+        const Address to = read_address(url);
+        if (clicked && frame->IsMain() && to.what == Address::outside && page_of(name_).flags & kNetwork)
+            frame->LoadURL(url);
+        return true;
     }
     void OnBeforeClose(CefRefPtr<CefBrowser>) override
     {
@@ -749,19 +765,16 @@ public:
     // shortcut: a <select>'s open list is not drawn; put it in as Pictures does when a mod needs one.
     void OnPaint(CefRefPtr<CefBrowser>, PaintElementType type, const RectList&, const void* buffer, int width, int height) override
     {
-        if (type != PET_VIEW || width != width_ || height != height_ || !block_->ordered)
+        if (type != PET_VIEW || width != width_ || height != height_)
             return;
-        const std::uint32_t latest = block_->latest, held = block_->held, places = screen_bytes(width, height) / 4;
+        const std::uint32_t latest = block_->latest, held = block_->held;
         std::uint32_t picture = 0;
         while ((latest && picture == (latest & 3)) || picture + 1 == held)
             ++picture;
         auto* const to = reinterpret_cast<std::uint32_t*>(screen_picture(block_, width, height, picture));
         const auto* const from = static_cast<const std::uint32_t*>(buffer);
-        const std::uint32_t* const order = screen_order(block_);
-        const bool swapped = block_->swapped;
         for (int i = 0; i < width * height; ++i)
-            if (order[i] < places)
-                to[order[i]] = 0xFF000000 | (swapped ? (from[i] & 0xFF00) | (from[i] >> 16 & 0xFF) | (from[i] & 0xFF) << 16 : from[i]);
+            to[i] = 0xFF000000 | (from[i] & 0xFF00) | (from[i] >> 16 & 0xFF) | (from[i] & 0xFF) << 16; // red first
         block_->latest = ++painted_ << 2 | picture;
     }
 
@@ -781,7 +794,7 @@ private:
     std::vector<std::string> waiting_;
     std::uint32_t painted_ = GetTickCount() & 0xFFFFFF; // not a count an earlier browser has left there
     int ended_ = 0;
-    bool loaded_ = false, closed_ = false;
+    bool loaded_ = false, closed_ = false, focused_ = false;
     IMPLEMENT_REFCOUNTING(Screen);
 };
 
@@ -816,6 +829,8 @@ public:
             return event;
         };
         const std::string& mod = m.text(0);
+        const auto typed = screens_.find(on_screen_);
+        const CefRefPtr<CefBrowserHost> into = on_screen_.empty() ? host : typed == screens_.end() ? nullptr : typed->second->host(); // where keys and the mouse go
         switch (m.kind) {
         case Kind::page: {
             Page page;
@@ -858,12 +873,7 @@ public:
             run("x3.remove(" + quoted(mod) + ")");
             break;
         }
-        case Kind::order:
-            if (const auto screen = screens_.find(mod); screen != screens_.end()) {
-                screen->second->paint_again();
-                break;
-            }
-            run("x3.order(" + quoted(mod) + "," + std::to_string(m.number(1)) + ")"); break;
+        case Kind::order: run("x3.order(" + quoted(mod) + "," + std::to_string(m.number(1)) + ")"); break;
         case Kind::message: {
             // Read and written again: only a JSON value ever becomes part of a script.
             const CefRefPtr<CefValue> value = CefParseJSON(m.text(1), JSON_PARSER_RFC);
@@ -877,14 +887,22 @@ public:
             break;
         }
         case Kind::answer: Answer::reply(m.number(0), static_cast<int>(m.number(1)), m.text(2)); break;
-        case Kind::focus:
-            host->SetFocus(!mod.empty());
+        case Kind::focus: {
+            if (const auto before = screens_.find(on_screen_); before != screens_.end() && on_screen_ != mod)
+                before->second->focus(false);
+            const auto screen = screens_.find(mod);
+            on_screen_ = screen == screens_.end() ? "" : mod;
+            if (screen != screens_.end())
+                screen->second->focus(true);
+            const std::string page = on_screen_.empty() ? mod : ""; // the iframe that has it
+            host->SetFocus(!page.empty());
             // Focus crosses processes, and what is typed meanwhile would be lost. The host page sets its title once
             // it has moved the focus; input waits for that, or for half a second if it never comes.
             moving_ = ++focus_;
-            run("x3.focus(" + quoted(mod) + "," + std::to_string(focus_) + ")");
+            run("x3.focus(" + quoted(page) + "," + std::to_string(focus_) + ")");
             CefPostDelayedTask(TID_UI, base::BindOnce(&Client::moved, this, focus_), 500);
             break;
+        }
         case Kind::key: {
             CefKeyEvent key;
             key.type = static_cast<cef_key_event_type_t>(m.number(0));
@@ -892,13 +910,14 @@ public:
             key.native_key_code = static_cast<int>(m.number(2));
             key.modifiers = static_cast<std::uint32_t>(m.number(3));
             key.character = key.unmodified_character = static_cast<char16_t>(m.number(4));
-            host->SendKeyEvent(key);
+            if (into)
+                into->SendKeyEvent(key);
             break;
         }
-        case Kind::move: host->SendMouseMoveEvent(at(2), false); break;
-        case Kind::leave: host->SendMouseMoveEvent(CefMouseEvent(), true); break;
-        case Kind::click: host->SendMouseClickEvent(at(2), static_cast<cef_mouse_button_type_t>(m.number(3)), m.number(4) != 0, static_cast<int>(m.number(5))); break;
-        case Kind::wheel: host->SendMouseWheelEvent(at(2), static_cast<int>(m.number(3)), static_cast<int>(m.number(4))); break;
+        case Kind::move: if (into) into->SendMouseMoveEvent(at(2), false); break;
+        case Kind::leave: if (into) into->SendMouseMoveEvent(CefMouseEvent(), true); break;
+        case Kind::click: if (into) into->SendMouseClickEvent(at(2), static_cast<cef_mouse_button_type_t>(m.number(3)), m.number(4) != 0, static_cast<int>(m.number(5))); break;
+        case Kind::wheel: if (into) into->SendMouseWheelEvent(at(2), static_cast<int>(m.number(3)), static_cast<int>(m.number(4))); break;
         case Kind::devtools: {
             CefWindowInfo window;
             window.SetAsPopup(nullptr, "x3CEF developer tools");
@@ -1125,6 +1144,7 @@ private:
 
     Pictures pictures_;
     std::map<std::string, CefRefPtr<Screen>> screens_;
+    std::string on_screen_; // the one that has the keyboard and the mouse
     CefRefPtr<CefBrowser> browser_;
     std::vector<Message> early_; // came before the host page was there
     std::vector<Message> held_;  // input that came while the focus was moving

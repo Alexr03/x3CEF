@@ -29,8 +29,10 @@ float g_click_x = 0, g_click_y = 0;
 DWORD g_click_at = 0;
 bool g_test = false; // the test's own window is never in front
 
+int g_screen = 0, g_width = 0, g_height = 0; // the screen in the world that has them, if one does
+
 DWORD g_thread = 0; // the hooks'
-constexpr UINT kFocusChanged = WM_APP;
+constexpr UINT kFocusChanged = WM_APP, kLeave = WM_APP + 1;
 
 bool game_in_front()
 {
@@ -39,10 +41,15 @@ bool game_in_front()
     return g_test || process == GetCurrentProcessId();
 }
 
-// Page pixels for one of the game window's.
+float width() { return static_cast<float>(g_screen ? g_width : static_cast<int>(g_shared->width)); }
+float height() { return static_cast<float>(g_screen ? g_height : static_cast<int>(g_shared->height)); }
+
+// Page pixels for one of the game window's. A screen in the world is taken to fill the window's height.
 float scale()
 {
     RECT client{};
+    if (g_screen)
+        return !g_test && GetClientRect(GetForegroundWindow(), &client) && client.bottom ? height() / static_cast<float>(client.bottom) : 1.f;
     return !g_test && GetClientRect(GetForegroundWindow(), &client) && client.right ? static_cast<float>(g_shared->width) / static_cast<float>(client.right) : 1.f;
 }
 
@@ -70,8 +77,8 @@ int modifiers()
 
 void step(float dx, float dy)
 {
-    g_x = std::clamp(g_x + dx, 0.f, std::max(0.f, static_cast<float>(g_shared->width) - 1));
-    g_y = std::clamp(g_y + dy, 0.f, std::max(0.f, static_cast<float>(g_shared->height) - 1));
+    g_x = std::clamp(g_x + dx, 0.f, std::max(0.f, width() - 1));
+    g_y = std::clamp(g_y + dy, 0.f, std::max(0.f, height() - 1));
     to_browser(wire(Kind::move, static_cast<int>(g_x), static_cast<int>(g_y), modifiers()));
 }
 
@@ -119,6 +126,12 @@ bool on_key(WPARAM message, const KBDLLHOOKSTRUCT& key)
     g_down[vk] = !up;
     if (up && !known)
         return false;
+    if (g_screen && vk == VK_ESCAPE) { // a web site knows no other way out
+        if (!up)
+            PostThreadMessageW(g_thread, kLeave, 0, 0);
+        g_taken[vk] = !up;
+        return true;
+    }
 
     // The scan code itself, not a window message's lParam: with that, a page's event.code stays empty.
     const int native = static_cast<int>(key.scanCode & 0xFF) | (key.flags & LLKHF_EXTENDED ? 0xE000 : 0);
@@ -279,6 +292,8 @@ DWORD WINAPI input_thread(void*)
     DWORD hooked = 0;
     SetTimer(nullptr, 0, 200, nullptr);
     for (MSG message; GetMessageW(&message, nullptr, 0, 0) > 0;) {
+        if (message.message == kLeave)
+            leave_screen();
         if (message.message != kFocusChanged && message.message != WM_TIMER)
             continue;
         const bool wanted = [] { std::lock_guard held(g_lock); return g_cursor; }();
@@ -303,16 +318,21 @@ void input_start()
         CloseHandle(thread);
 }
 
-void input_focus(bool keyboard, bool cursor, bool keep)
+void input_focus(bool keyboard, bool cursor, bool keep, int screen, int width_, int height_)
 {
     {
         std::lock_guard held(g_lock);
         if (keyboard && !g_keyboard)
             for (int vk : {VK_LSHIFT, VK_RSHIFT, VK_LCONTROL, VK_RCONTROL, VK_LMENU, VK_RMENU})
                 g_down[vk] = !g_test && GetAsyncKeyState(vk) < 0;
+        if (screen != g_screen)
+            g_placed = false;
+        g_screen = screen;
+        g_width = width_;
+        g_height = height_;
         if (cursor && !g_placed) {
-            g_x = static_cast<float>(g_shared->width) / 2;
-            g_y = static_cast<float>(g_shared->height) / 2;
+            g_x = width() / 2;
+            g_y = height() / 2;
             g_placed = true;
         }
         if (cursor)
@@ -331,7 +351,17 @@ bool input_cursor(float& x, float& y)
     std::lock_guard held(g_lock);
     x = g_x;
     y = g_y;
-    return g_cursor;
+    return g_cursor && !g_screen;
+}
+
+bool input_screen_cursor(int screen, int& x, int& y)
+{
+    std::lock_guard held(g_lock);
+    if (!g_cursor || g_screen != screen)
+        return false;
+    x = static_cast<int>(g_x);
+    y = static_cast<int>(g_y);
+    return true;
 }
 
 // For the tests, which must not touch the desktop: one event as the hooks would have got it. Refused in the game.

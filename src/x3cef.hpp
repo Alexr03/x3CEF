@@ -11,6 +11,8 @@ void say(const char* format, ...); // a line in x3cef.log
 extern Shared* g_shared;
 void to_browser(std::string message); // from wire(); any thread
 
+void leave_screen(); // the player wants out of the screen in the world that has focus
+
 // draw.cpp
 bool draw_start();                // hooks the making of swap chains
 bool draw_card(LUID& card);       // the graphics card the game draws with, once known
@@ -27,5 +29,7 @@ void screen_tick(const char* name);
 
 // input.cpp
 void input_start();
-void input_focus(bool keyboard, bool cursor, bool keep); // what the page in front has
-bool input_cursor(float& x, float& y);                   // in the page's pixels; false when no page has the mouse
+// What the page in front has. A screen in the world is given by its number and size; 0 is the page over the game.
+void input_focus(bool keyboard, bool cursor, bool keep, int screen, int width, int height);
+bool input_cursor(float& x, float& y);                 // in the page's pixels; false when no page over the game has the mouse
+bool input_screen_cursor(int screen, int& x, int& y); // the same for a screen

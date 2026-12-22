@@ -82,7 +82,10 @@ x3cef_send("mymod-tv", "{\"channel\":3}");                  // messages and call
 x3cef_remove("mymod-tv");
 ```
 
-One screen can be on many props. It takes no keyboard or mouse. `docs/dui.md` has which models work.
+One screen can be on many props, and with `X3CEF_NETWORK` it can be a web site. `docs/dui.md` has which models work.
+
+`x3cef_focus("mymod-tv", 1, 1)` gives it the keyboard and the mouse, with a cursor on the screen itself, until the player
+presses Esc or you take them back; `x3cef_focused` tells you. Move the camera there yourself: `research/screentest` shows how.
 
 ## The internet
 

@@ -1,5 +1,5 @@
-// Pages on screens in the world, without the game: its functions at their addresses are stood in for by the ones below,
-// with a texture whose pixels lie in tiles, as the console's do.
+// Pages on screens in the world, without the game: its functions at their addresses are stood in for by the ones below.
+// Its textures have rows longer than the picture's.
 #pragma once
 
 #include "game.hpp"
@@ -12,12 +12,15 @@
 #include <string>
 #include <vector>
 
+static int tap(int vk);
+static int pointer(UINT message, int dx, int dy, int data);
+
 namespace screen_game {
 
-constexpr int kWidth = 320, kHeight = 180, kAcross = 384, kDown = 256; // 128 x 128 tiles
+constexpr int kWidth = 320, kHeight = 180, kAcross = 384;
 char* g_game;
-bool g_rows = false, g_red_first = false, g_locked = false, g_nothing = false;
-int g_next = 100, g_requests = 0, g_released = 0, g_writes = 0;
+bool g_locked = false, g_nothing = false, g_refuses = false;
+int g_next = 100, g_requests = 0, g_released = 0, g_writes = 0, g_made = 0, g_dropped = 0;
 std::map<int, std::pair<int, int>> g_targets;
 std::map<std::uint64_t, int> g_bound; // entity's first half and part -> target
 struct Sprite {
@@ -25,25 +28,27 @@ struct Sprite {
     float x, y, w, h;
 };
 std::vector<Sprite> g_sprites;
-std::vector<std::uint32_t> g_memory;
-alignas(8) unsigned char g_texture[0x80];
+std::vector<std::uint32_t> g_memory(kAcross * kHeight);
+alignas(8) unsigned char g_texture[0x80], g_ours[0x80]; // the loader's, and the one x3CEF has made
+struct {
+    char head[0x30];
+    void** textures;
+    std::uint16_t count = 1;
+} g_dictionary;
+void *g_textures[1], *g_found = &g_dictionary;
+struct {
+    std::uint64_t key;
+    std::uint32_t index, next;
+} g_nodes[2];
+std::uint32_t g_buckets[1] = {1};
 std::uint64_t g_key = 0;
 std::uint32_t g_name = 0;
 
 int& render_id() { return *reinterpret_cast<int*>(g_game + 0x9E24988); }
-std::size_t place(int x, int y) // each tile's pixels in Z order
-{
-    if (g_rows)
-        return static_cast<std::size_t>(y) * kAcross + x;
-    std::size_t in = 0;
-    for (int bit = 0; bit < 7; ++bit)
-        in |= static_cast<std::size_t>(x >> bit & 1) << (2 * bit) | static_cast<std::size_t>(y >> bit & 1) << (2 * bit + 1);
-    return static_cast<std::size_t>(y / 128 * (kAcross / 128) + x / 128) * 128 * 128 + in;
-}
 std::uint32_t pixel(int x, int y) // 0xRRGGBB
 {
-    const std::uint32_t p = g_memory[place(x, y)];
-    return g_red_first ? (p & 0xFF) << 16 | (p & 0xFF00) | (p >> 16 & 0xFF) : p & 0xFFFFFF;
+    const std::uint32_t p = g_memory[static_cast<std::size_t>(y) * kAcross + x];
+    return (p & 0xFF) << 16 | (p & 0xFF00) | (p >> 16 & 0xFF);
 }
 
 struct Frame {
@@ -104,12 +109,9 @@ int request(void*, int* slot, const unsigned char* asked) // reads the PNG, whic
             break;
     }
     CHECK(raw.size() == static_cast<std::size_t>(kHeight) * (kWidth * 4 + 1));
-    g_memory.assign(kAcross * kDown, 0);
-    for (int y = 0; y < kHeight; ++y)
-        for (int x = 0; x < kWidth; ++x) {
-            const unsigned char* p = raw.data() + static_cast<std::size_t>(y) * (kWidth * 4 + 1) + 1 + x * 4;
-            g_memory[place(x, y)] = static_cast<std::uint32_t>(p[3]) << 24 | (g_red_first ? p[0] | p[1] << 8 | p[2] << 16 : p[2] | p[1] << 8 | p[0] << 16);
-        }
+    g_nodes[0] = {g_key, 41, ~0u}, g_nodes[1] = {1, 40, 0};
+    g_textures[0] = g_texture;
+    g_dictionary.textures = g_textures;
     *slot = 7;
     return 4;
 }
@@ -120,22 +122,46 @@ bool ready(void*, unsigned slot)
     return ++asked % 3 == 0;
 }
 bool failed(void*, unsigned) { return false; }
-void release(void*, unsigned) { ++g_released; }
+void release(void*, unsigned)
+{
+    CHECK(g_textures[0] == g_texture); // the loader has its own back
+    ++g_released;
+}
 void* lookup(std::uint64_t key, std::uint32_t name)
 {
     CHECK(key == g_key && name == g_name);
-    return g_nothing ? nullptr : g_texture;
+    return g_nothing ? nullptr : g_textures[0];
+}
+void* dictionary_at(void* of, std::uint32_t index)
+{
+    CHECK(of == g_game + 0xAB42E88 && index == 41);
+    return &g_found;
+}
+void* make(void*, const std::uint16_t* what, unsigned char pool, int, const void* const* first, int use, unsigned char kept, const void* clear, void*, void*)
+{
+    CHECK(what[0] == kWidth && what[1] == kHeight && pool == 3 && use == 8 && kept == 1 && first[0] && reinterpret_cast<std::uint64_t>(first[1]) == kWidth * kHeight * 4 && clear);
+    if (g_refuses)
+        return nullptr;
+    ++g_made;
+    g_memory.assign(static_cast<std::size_t>(kAcross) * kHeight, 0);
+    return g_ours;
+}
+void drop(void* texture)
+{
+    CHECK(texture == g_ours);
+    ++g_dropped;
 }
 bool lock(unsigned char* l)
 {
     void* of;
     std::memcpy(&of, l + 0x30, 8);
-    CHECK(of == g_texture && !g_locked && (l[0x3C] == 1 || l[0x3C] == 2));
+    CHECK(of == g_ours && !g_locked && l[0x3C] == 2);
     g_locked = true;
-    g_writes += l[0x3C] == 2;
+    ++g_writes;
     void* const memory = g_memory.data();
-    const std::uint32_t size = static_cast<std::uint32_t>(g_memory.size() * 4);
+    const std::uint32_t size = static_cast<std::uint32_t>(g_memory.size() * 4), row = kAcross * 4;
     std::memcpy(l, &memory, 8);
+    std::memcpy(l + 8, &row, 4);
     std::memcpy(l + 0x18, &size, 4);
     return true;
 }
@@ -170,6 +196,8 @@ static void screens(const std::function<bool(const std::function<bool()>&, int)>
     stand_in(0x3C052D0, &allocate), stand_in(0x3C06EF0, &deallocate), stand_in(0x3C17F90, &put_on), stand_in(0x44C3F40, &draw_on), stand_in(0x3C07B10, &sprite), stand_in(0x3C0A460, &model);
     stand_in(0x274DD60, &request), stand_in(0x274E030, &ready), stand_in(0x274E0A0, &failed), stand_in(0x274D7F0, &release);
     stand_in(0x3C2B660, &lookup), stand_in(0x5121690, &lock), stand_in(0x4E8ABE0, &unlock);
+    stand_in(0x5204E60, &make), stand_in(0x4FB0380, &drop), stand_in(0x3B530, &dictionary_at);
+    *reinterpret_cast<void**>(g_game + 0xAB42F18) = g_buckets, *reinterpret_cast<std::uint32_t*>(g_game + 0xAB42F20) = 1, *reinterpret_cast<void**>(g_game + 0xAB42F08) = g_nodes;
     *reinterpret_cast<std::uint16_t*>(g_texture + 0x10) = 0x980;
     *reinterpret_cast<std::uint16_t*>(g_texture + 0x38) = kWidth;
     *reinterpret_cast<std::uint16_t*>(g_texture + 0x3A) = kHeight;
@@ -192,8 +220,7 @@ static void screens(const std::function<bool(const std::function<bool()>&, int)>
         return pixel(5, 5) == 0xFF0000 && pixel(kWidth - 5, 5) == 0x00FF00 && pixel(5, kHeight - 5) == 0x0000FF && pixel(kWidth - 5, kHeight - 5) == corner && pixel(kWidth / 2, kHeight / 2) == 0x102030;
     };
 
-    for (const auto& [rows, red_first] : {std::pair{false, false}, {false, true}, {true, false}}) {
-        g_rows = rows, g_red_first = red_first;
+    for (int round = 0; round < 2; ++round) {
         CHECK(x3cef_screen("screen", "screen-ui/index.html", kWidth, kHeight, 0));
         CHECK(x3cef_screen_put("screen", &first, nullptr) && x3cef_screen_put("screen", &second, nullptr) && x3cef_screen_put("screen", &third, nullptr));
         CHECK(g_targets.size() == 2 && g_bound[4] == g_bound[12] && g_bound[4] != g_bound[8]); // the 01a sees a part only, so it has a target of its own
@@ -203,12 +230,16 @@ static void screens(const std::function<bool(const std::function<bool()>&, int)>
         seen.clear();
         CHECK(x3cef_send("screen", "{\"colour\":\"#ff8000\"}"));
         CHECK(go_on([&] { return shown(0xFF8000) && !seen.empty(); }));
-        std::printf("%s, %s first: shown; the page says %s\n", rows ? "rows" : "tiles", red_first ? "red" : "blue", seen.c_str());
+        std::printf("shown; the page says %s\n", seen.c_str());
         CHECK(seen == R"({"outside":"refused","stranger":403,"calls":"undefined"})" || seen == R"({"outside":"refused","stranger":"refused","calls":"undefined"})");
-        CHECK(!x3cef_focus("screen", 1, 1));
         const int writes = g_writes; // a page that stands still costs nothing
         const ULONGLONG start = GetTickCount64();
         CHECK(go_on([&] { return GetTickCount64() - start > 1000; }) && g_writes <= writes + 2);
+        // The player types on it, with a cursor drawn into the picture, until Esc
+        CHECK(pixel(70, 50) != 0 && tap('W') == 0 && x3cef_focus("screen", 1, 1) && x3cef_focused("screen") == 3 && !x3cef_cursor(nullptr, nullptr));
+        CHECK(pointer(WM_MOUSEMOVE, -90, -40, 0) && pointer(WM_LBUTTONDOWN, 0, 0, 0) && pointer(WM_LBUTTONUP, 0, 0, 0) && tap('A') == 2);
+        CHECK(go_on([&] { return seen == R"({"typed":"a"})" && pixel(70, 50) == 0 && pixel(71, 52) == 0xFFFFFF; }));
+        CHECK(tap(VK_ESCAPE) == 2 && go_on([&] { return !x3cef_focused(nullptr) && pixel(70, 50) != 0; }) && tap('W') == 0);
         CHECK(x3cef_screen_draw("screen", 0, 0, 0.5f, 0.5f) && g_sprites.back().x == 0.25f);
         CHECK(x3cef_screen_take("screen", &first) && !g_bound.count(4) && x3cef_screen_take("screen", nullptr) && g_bound.empty() && !x3cef_screen_take("screen", nullptr));
         x3cef_screen_put("screen", &first, nullptr);
@@ -218,15 +249,22 @@ static void screens(const std::function<bool(const std::function<bool()>&, int)>
     CHECK(x3cef_send("screen", "{\"colour\":\"#123456\"}") && go_on([&] { return shown(0x123456); }));
     // What the mod says is for its own page, not for a web site the screen has gone to
     CHECK(x3cef_screen("screen", "screen-ui/index.html", kWidth, kHeight, X3CEF_NETWORK) && x3cef_screen_put("screen", &first, nullptr));
-    CHECK(x3cef_send("screen", ("{\"go\":\"http://127.0.0.1:" + std::to_string(port) + "/site\"}").c_str()) && go_on([&] { return asked("/there"); }));
+    // (a link that wants a window of its own opens on the screen itself)
+    seen.clear();
+    CHECK(x3cef_send("screen", ("{\"link\":\"http://127.0.0.1:" + std::to_string(port) + "/site\"}").c_str()) && go_on([&] { return !seen.empty(); }) && x3cef_focus("screen", 1, 1));
+    CHECK(pointer(WM_MOUSEMOVE, -90, 20, 0) && pointer(WM_LBUTTONDOWN, 0, 0, 0) && pointer(WM_LBUTTONUP, 0, 0, 0) && go_on([&] { return asked("/there"); }) && x3cef_focus("screen", 0, 0));
     CHECK(x3cef_send("screen", "{\"colour\":\"#123456\"}"));
     const ULONGLONG told = GetTickCount64();
     CHECK(go_on([&] { return GetTickCount64() - told > 1500; }) && !asked("/told"));
     CHECK(x3cef_remove("screen") && g_targets.empty() && g_bound.empty() && g_released == g_requests && !x3cef_screen_draw("screen", 0, 0, 1, 1));
 
-    g_nothing = true; // the game makes no texture: said, and nothing drawn
-    CHECK(x3cef_screen("screen", "screen-ui/index.html", kWidth, kHeight, 0) && x3cef_screen_put("screen", &first, nullptr));
-    const ULONGLONG start = GetTickCount64();
-    CHECK(go_on([&] { return GetTickCount64() - start > 1000; }) && g_sprites.empty() && !x3cef_screen_draw("screen", 0, 0, 1, 1));
+    for (bool* const wrong : {&g_nothing, &g_refuses}) { // the game makes no texture: said, and nothing drawn
+        *wrong = true;
+        CHECK(x3cef_screen("screen", "screen-ui/index.html", kWidth, kHeight, 0) && x3cef_screen_put("screen", &first, nullptr));
+        const ULONGLONG start = GetTickCount64();
+        CHECK(go_on([&] { return GetTickCount64() - start > 1500; }) && g_sprites.empty() && !x3cef_screen_draw("screen", 0, 0, 1, 1));
+        *wrong = false;
+    }
+    CHECK(g_made > 2 && g_dropped == g_made); // the old ones went a second after
     std::puts("screens: all as wanted");
 }

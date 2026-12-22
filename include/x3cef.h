@@ -80,7 +80,9 @@ static inline int x3cef_poll(const char* mod)
 }
 
 /* Gives the page the keyboard, the mouse (with a cursor) or both, and takes them from the game; 0, 0 gives them back.
- * The page focused last is in front; when it lets go, the one focused before it has them again. */
+ * The page focused last is in front; when it lets go, the one focused before it has them again.
+ * With a screen in the world (x3cef_screen) the cursor is drawn on it, and Esc is the player's way out: x3cef_focused
+ * then returns 0. Bringing the camera there is the mod's part. */
 static inline int x3cef_focus(const char* mod, int keyboard, int cursor)
 {
     FARPROC f = x3cef_export_("x3cef_focus");

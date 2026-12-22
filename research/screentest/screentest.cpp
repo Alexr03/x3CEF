@@ -3,15 +3,19 @@
 //
 // In x3Console: x3cef_screentest       a row of televisions in front of the player, each with the page
 //               x3cef_screentest 2     the same with the other models
+//               x3cef_screentest https://strp.games   a web site on them (the first row, if there is none yet)
 //               x3cef_screentest turn  the row faces the other way
 //               x3cef_screentest off   takes the page away (the televisions stay)
+// In front of one, E moves the camera to it and gives its page the keyboard and the mouse, until Esc.
 // Each step goes to x3cef-screentest.log before it is made.
 #include "x3cef.h"
 #include "x3console.h"
 
 #include <windows.h>
 
+#include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
@@ -29,7 +33,13 @@ constexpr std::uint32_t kBuild = 1794606036; // 1.0.2.1
 namespace native {
 constexpr std::uint64_t player_ped = 0x6471F11FF69D8A77, coords = 0x6C660BB25792A0F9, heading = 0x91D0AAF83DCF226A, forward = 0xA44F6468DBED263F,
                         set_heading = 0xBA3B9AE430D463F9, freeze = 0x294E68AB82610485, request_model = 0x9DB903CF05D701C5, model_loaded = 0x622A2E49ED7C4747,
-                        screens_of_model = 0xBB2B5BD41887D70D;
+                        screens_of_model = 0xBB2B5BD41887D70D, size_of_model = 0x2FAB58182347222A, beside = 0x4F1ED7B7E7660CD7, set_visible = 0x37B27ED0E86B4B03,
+                        make_camera = 0x15B993B9A8320786, drop_camera = 0x2802AEBAB1981F49, camera_on = 0x9EC7FF3778D6A435, use_cameras = 0x1B6BD1B0CCD7EE98, camera_at = 0x611B6219061182BE,
+                        camera_turn = 0xF52878E69C20597E, camera_angle = 0x77262BD6D89991A6, view_at = 0xF467A691A6ACDFDF, view_turn = 0xA7D6A859FDAD2D4A, view_angle = 0x311391AF095691A5;
+constexpr std::uint64_t all[] = {player_ped, coords, heading, forward, set_heading, freeze, request_model, model_loaded, screens_of_model, size_of_model, beside, set_visible,
+                                 make_camera, drop_camera, camera_on, use_cameras, camera_at, camera_turn, camera_angle, view_at, view_turn, view_angle};
+constexpr std::uint32_t scripted_camera = 0x19286A9; // joaat("default_scripted_camera")
+constexpr float pi = 3.14159265f; // headings and the camera's angles are radians in this game
 }
 
 struct Vector {
@@ -77,7 +87,7 @@ constexpr std::uint64_t name64(const char* text)
 static_assert(name64("prop_am_tv_01a") == 0x7B6178E02AEE5083); // 14 letters
 static_assert(name64("le_screen_tv_16x9_02a") == 0xD0DA91E7FD8CD114); // 21
 
-const char kName[] = "screentest";
+const char kName[] = "screentest", kHint[] = "screentest-hint";
 const std::vector<const char*> kRows[] = {
     {"prop_am_tv_01a", "prop_am_tv_02a", "prop_am_tv_02b", "prop_am_tv_02d", "prop_am_tv_03a", "prop_am_tv_03b", "prop_am_tv_04a", "prop_am_tv_04b"},
     {"prop_am_tv_05a", "prop_am_tv_07a", "prop_am_tv_08b", "prop_am_tv_10a", "prop_am_tv_11a", "prop_am_monitor_crt_01a", "prop_am_monitor_lcd_01a", "prop_am_monitor_lcd_01d",
@@ -144,8 +154,116 @@ template <class R = std::uint64_t, class... A> R call(std::uint64_t id, A... arg
     return out;
 }
 
-std::vector<Entity> g_row;
+struct Television {
+    Entity entity;
+    Vector low, high; // its model's corners
+};
+std::vector<Television> g_row;
 float g_facing = 0;
+
+// The camera's way to a television and back.
+struct View {
+    int camera = -1;
+    bool leaving = false;
+    ULONGLONG since = 0;
+    Vector at, turn; // in front of the television
+    float angle = 50;
+} g_view;
+
+void hint(const char* text)
+{
+    static std::string told;
+    if (told != text)
+        x3cef_send(kHint, ("{\"text\":\"" + (told = text) + "\"}").c_str());
+}
+
+void close_view()
+{
+    if (g_view.camera < 0)
+        return;
+    say("camera %d put away", g_view.camera);
+    call(native::use_cameras, 0, 0, 0, 1, 0, 0);
+    call(native::camera_on, g_view.camera, 0);
+    call(native::drop_camera, g_view.camera, 0);
+    call(native::set_visible, call<Entity>(native::player_ped), 1);
+    x3cef_focus(kName, 0, 0);
+    g_view = {};
+}
+
+void open_view(const Television& tv)
+{
+    const Vector &low = tv.low, &high = tv.high;
+    RECT window{0, 0, 16, 9};
+    GetClientRect(GetForegroundWindow(), &window);
+    const float aspect = window.bottom ? static_cast<float>(window.right) / static_cast<float>(window.bottom) : 1.78f;
+    const float half = std::max((high.z - low.z) / 2, (high.x - low.x) / 2 / aspect);
+    const float away = half * 1.1f / std::tan(g_view.angle / 2 * native::pi / 180);
+    g_view.at = call<Vector>(native::beside, tv.entity, Vector{(low.x + high.x) / 2, low.y - away, (low.z + high.z) / 2, 0});
+    g_view.turn = {0, 0, call<float>(native::heading, tv.entity), 0};
+    say("television %.2f x %.2f, camera %.2f m from it, at %.2f %.2f %.2f, turned %.2f", high.x - low.x, high.z - low.z, away, g_view.at.x, g_view.at.y, g_view.at.z, g_view.turn.z);
+    g_view.camera = call<int>(native::make_camera, native::scripted_camera, 0);
+    if (g_view.camera < 0) {
+        say("the game made no camera");
+        return;
+    }
+    say("camera %d; page focused: %d", g_view.camera, x3cef_focus(kName, 1, 1));
+    g_view.since = GetTickCount64();
+    call(native::set_visible, call<Entity>(native::player_ped), 0); // or the player stands in the way
+}
+
+void move_view()
+{
+    if (!g_view.leaving && !x3cef_focused(kName)) { // Esc
+        g_view.leaving = true;
+        g_view.since = GetTickCount64();
+    }
+    float t = std::min(1.f, static_cast<float>(GetTickCount64() - g_view.since) / 600);
+    if (g_view.leaving && t == 1)
+        return close_view();
+    t = t * t * (3 - 2 * t);
+    if (g_view.leaving)
+        t = 1 - t;
+    const Vector from = call<Vector>(native::view_at), turn = call<Vector>(native::view_turn, 2);
+    const float angle = call<float>(native::view_angle);
+    auto mix = [t](float a, float b) { return a + (b - a) * t; };
+    auto mix_turn = [t](float a, float b) { return a + std::remainder(b - a, 2 * native::pi) * t; };
+    call(native::camera_at, g_view.camera, Vector{mix(from.x, g_view.at.x), mix(from.y, g_view.at.y), mix(from.z, g_view.at.z), 0}, 0);
+    call(native::camera_turn, g_view.camera, Vector{mix_turn(turn.x, 0), mix_turn(turn.y, 0), mix_turn(turn.z, g_view.turn.z), 0}, 2, 0);
+    call(native::camera_angle, g_view.camera, mix(angle > 1 ? angle : g_view.angle, g_view.angle));
+    call(native::camera_on, g_view.camera, 1);
+    call(native::use_cameras, 1, 0, 0, 1, 0, 0);
+}
+
+// The television the player stands at, if any.
+const Television* near_one()
+{
+    const Vector at = call<Vector>(native::coords, call<Entity>(native::player_ped), 1);
+    const Television* nearest = nullptr;
+    float least = 2.2f;
+    for (const Television& tv : g_row) {
+        const Vector there = call<Vector>(native::coords, tv.entity, 1);
+        if (const float distance = std::hypot(there.x - at.x, there.y - at.y); distance < least)
+            least = distance, nearest = &tv;
+    }
+    return nearest;
+}
+
+void walk_up()
+{
+    static bool was = false;
+    DWORD process = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &process);
+    const bool down = process == GetCurrentProcessId() && GetAsyncKeyState('E') < 0, pressed = down && !was;
+    was = down;
+    if (g_view.camera >= 0) {
+        hint(g_view.leaving ? "" : "Esc  leave the screen");
+        return move_view();
+    }
+    const Television* const tv = x3cef_focused(nullptr) ? nullptr : near_one();
+    hint(tv ? "E  use this screen" : "");
+    if (tv && pressed)
+        open_view(*tv);
+}
 
 void set_out_row(const std::vector<const char*>& models)
 {
@@ -153,7 +271,7 @@ void set_out_row(const std::vector<const char*>& models)
     const Entity ped = call<Entity>(native::player_ped);
     const Vector at = call<Vector>(native::coords, ped, 1), ahead = call<Vector>(native::forward, ped);
     g_facing = call<float>(native::heading, ped);
-    say("player at %.1f %.1f %.1f, facing %.0f", at.x, at.y, at.z, g_facing);
+    say("player at %.1f %.1f %.1f, facing %.2f", at.x, at.y, at.z, g_facing);
     for (const char* model : models)
         call(native::request_model, name64(model), 0);
     int patience = 240; // frames, for all of them together: a name that is no model never loads
@@ -173,7 +291,9 @@ void set_out_row(const std::vector<const char*>& models)
         call(native::freeze, tv, 1);
         call(native::set_heading, tv, g_facing); // props show their front to the south at 0, so to the player
         say("%s: page put on it: %d", model, x3cef_screen_put(kName, &tv, nullptr));
-        g_row.push_back(tv);
+        alignas(16) Vector low, high;
+        call(native::size_of_model, key, &low, &high);
+        g_row.push_back({tv, low, high});
     }
 }
 
@@ -195,39 +315,50 @@ void script()
 {
     bool good = vh_version() == kBuild, commands = false;
     say("ViceHook's script runs; game build %u", vh_version());
-    for (const std::uint64_t id : {native::player_ped, native::coords, native::heading, native::forward, native::set_heading, native::freeze, native::request_model,
-                                   native::model_loaded, native::screens_of_model})
+    for (const std::uint64_t id : native::all)
         good = good && vh_exists(id);
     if (!good)
         say("not the game this was written for: it does nothing");
     for (int frames = 0; good; vh_wait(0)) {
-        if (!commands && (commands = x3console_register("x3cef_screentest", "[1|2|turn|off]", "a live page on a row of televisions in front of you", &ask, nullptr) != 0))
+        if (!commands && (commands = x3console_register("x3cef_screentest", "[1|2|https://...|turn|off]", "a live page on a row of televisions in front of you", &ask, nullptr) != 0))
             say("ready: x3cef_screentest in x3Console");
         std::string asked;
         {
             std::lock_guard held(g_lock);
             asked.swap(g_asked);
         }
+        const bool site = asked.starts_with("https://") || asked.starts_with("http://");
+        if (!asked.empty())
+            close_view(), hint("");
         if (asked == "off") {
+            hint("");
+            g_row.clear();
             answer(x3cef_remove(kName) ? "screen test off" : "no screen test is on");
         } else if (asked == "turn") {
-            g_facing += 180;
-            for (const Entity& tv : g_row)
-                call(native::set_heading, tv, g_facing);
+            g_facing += native::pi;
+            for (const Television& tv : g_row)
+                call(native::set_heading, tv.entity, g_facing);
             answer("the row is turned");
-        } else if (asked == "1" || asked == "2") {
-            answer("screen test, row " + asked);
-            frames = 0;
-            if (x3cef_screen(kName, "x3cef-screentest-ui/index.html", 1024, 576, 0))
-                set_out_row(kRows[asked[0] - '1']);
-            else
+        } else if (site || asked == "1" || asked == "2") {
+            answer(site ? asked + " on the televisions" : "screen test, row " + asked);
+            frames = site ? -1 : 0;
+            x3cef_page(kHint, "x3cef-screentest-ui/hint.html", 0);
+            if (!(site ? x3cef_screen(kName, asked.c_str(), 1280, 720, X3CEF_NETWORK) : x3cef_screen(kName, "x3cef-screentest-ui/index.html", 1024, 576, 0)))
                 answer("x3CEF made no screen: x3cef.log says why");
+            else if (!site || g_row.empty())
+                set_out_row(kRows[asked == "2"]);
+            else
+                for (const Television& tv : g_row)
+                    x3cef_screen_put(kName, &tv.entity, nullptr);
         } else if (!asked.empty()) {
-            answer("x3cef_screentest, then 1, 2, turn or off");
+            answer("x3cef_screentest, then 1, 2, an address (https://...), turn or off");
         }
         x3cef_poll(kName);
+        x3cef_poll(kHint);
+        if (!g_row.empty())
+            walk_up();
         x3cef_screen_draw(kName, 0.02f, 0.04f, 0.2f, 0.2f); // on the player's own screen too
-        if (++frames % 30 == 0)
+        if (frames >= 0 && ++frames % 30 == 0) // a web site is not told
             x3cef_send(kName, ("{\"frames\":" + std::to_string(frames) + "}").c_str());
     }
 }

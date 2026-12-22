@@ -71,7 +71,8 @@ void apply_focus()
     if (std::string now = wire(Kind::focus, top.mod, top.keyboard, top.cursor); now != told)
         to_browser(told = std::move(now));
     const auto mod = g_mods.find(top.mod);
-    input_focus(top.keyboard, top.cursor, mod != g_mods.end() && mod->second.keep_input);
+    const Mod nobody{}, &to = mod == g_mods.end() ? nobody : mod->second;
+    input_focus(top.keyboard, top.cursor, to.keep_input, to.screen, to.width, to.height);
 }
 
 // With g_lock held.
@@ -301,6 +302,15 @@ void say(const char* format, ...)
     std::fclose(file);
 }
 
+void leave_screen()
+{
+    std::lock_guard held(g_lock);
+    if (g_focus.empty() || !g_mods[g_focus.back().mod].screen)
+        return;
+    g_focus.pop_back();
+    apply_focus();
+}
+
 void to_browser(std::string message)
 {
     {
@@ -444,7 +454,7 @@ EXPORT int __cdecl x3cef_poll(const char* name)
 EXPORT int __cdecl x3cef_focus(const char* name, int keyboard, int cursor)
 {
     std::lock_guard held(g_lock);
-    if (const Mod* const mod = find(name); !mod || mod->screen)
+    if (!find(name))
         return 0;
     std::erase_if(g_focus, [&](const Focus& f) { return f.mod == name; });
     if (keyboard || cursor)

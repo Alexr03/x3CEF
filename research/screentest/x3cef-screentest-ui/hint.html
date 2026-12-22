@@ -1,0 +1,7 @@
+<!doctype html><meta charset="utf-8"><title>x3CEF screen test: hint</title>
+<style>div{position:fixed;left:50%;bottom:6vh;transform:translateX(-50%);padding:.5em 1em;background:#080a0ee6;border-left:4px solid #008cff;color:#ebf0f8;font:600 2.2vh "Segoe UI",sans-serif;white-space:pre}</style>
+<div hidden></div>
+<script>
+const box = document.querySelector('div');
+addEventListener('message', e => { box.textContent = e.data.text; box.hidden = !e.data.text; });
+</script>

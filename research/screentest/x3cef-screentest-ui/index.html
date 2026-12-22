@@ -2,19 +2,20 @@
 <style>
 *{box-sizing:border-box}
 body{margin:0;height:100vh;background:#080a0e;color:#ebf0f8;font:600 34px "Segoe UI",sans-serif;border:10px solid #008cff;display:grid;place-content:center;justify-items:center;gap:12px;overflow:hidden}
-h1{margin:0;font-size:120px;font-style:italic;color:#008cff}
+h1{margin:0;font-size:100px;line-height:1;font-style:italic;color:#008cff}
 #time{font-size:64px;font-variant-numeric:tabular-nums}
 b{position:absolute;font-size:28px}
-#bar{position:absolute;bottom:70px;left:0;width:120px;height:26px;background:#008cff}
+#bar{position:absolute;bottom:62px;left:0;width:120px;height:26px;background:#008cff}
 #colours{display:flex}#colours i{width:64px;height:44px}
 </style>
 <b style="top:20px;left:24px">TOP LEFT</b><b style="top:20px;right:24px">TOP RIGHT</b><b style="bottom:20px;left:24px">BOTTOM LEFT</b><b style="bottom:20px;right:24px">BOTTOM RIGHT</b>
 <h1>x3CEF</h1><div id="time"></div><div id="from">nothing from the game yet</div>
 <div id="colours"><i style="background:red"></i><i style="background:lime"></i><i style="background:blue"></i><i style="background:white"></i><i style="background:gray"></i></div>
+<div><input placeholder="type here" style="font:inherit;width:420px"> <button style="font:inherit" onclick="this.textContent = `clicked ${++clicks}`">click me</button></div>
 <div id="bar"></div>
 <script>
 const $ = id => document.getElementById(id);
-let last = '';
+let last = '', clicks = 0;
 function frame(now) {
   $('bar').style.transform = `translateX(${(now / 4) % (innerWidth - 140)}px)`;
   const time = new Date().toLocaleTimeString('en-GB');
