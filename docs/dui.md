@@ -13,10 +13,10 @@ The game has natives for this. Names are guesses by others; the addresses are th
 | Native | Address | Arguments |
 | --- | --- | --- |
 | `_ALLOCATE_RENDER_TARGET` | `0x3C052D0` | int, int, int format, bool -> id. The phone's is 512 x 512 in format `0x1C` (RGBA8); in which order width and height go is not known |
-| `_UPDATE_RENDER_TARGET_ON_ENTITY` | `0x3C17F90` | entity, slot or id, int. The phone's id goes to its entity through this one |
+| `_UPDATE_RENDER_TARGET_ON_ENTITY` | `0x3C17F90` | entity, slot (0 to 3), id (-1 takes it away). Does nothing for a model without a screen |
 | `_GET_ENTITY_RENDER_TARGET_ID` | `0x3C1AB20` | entity, int -> id |
 | `SET_TEXT_RENDER_ID` | `0x44C3F40` | id: what is drawn next goes there |
-| `_DRAW_SPRITE_WITH_UV` | `0x3C07D40` | dictionary, texture, x, y, w, h, heading, r, g, b, a, u0, v0, u1, v1 |
+| `_DRAW_SPRITE_WITH_UV` | `0x3C07D40` | texture, dictionary (in this order in the code, whatever the native lists say), x, y, w, h, heading, r, g, b, a, u0, v0, u1, v1 |
 | `_DEALLOCATE_RENDER_TARGET` | `0x3C06EF0` | id |
 
 The code behind the ones for allocating, choosing the target, the entity and sprites is there (this build has natives

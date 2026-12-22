@@ -24,6 +24,7 @@
 #include <filesystem>
 #include <map>
 #include <mutex>
+#include <random>
 #include <thread>
 
 #include "include/base/cef_bind.h"
@@ -45,6 +46,9 @@ unsigned long g_game = 0;
 Shared* g_shared = nullptr;
 std::string g_log_path;
 bool g_tools = false;
+// The mods whose pages may use the network, each between line ends: written by the browser, read in the pages' processes.
+constexpr std::size_t kOnlineSize = 16384;
+char* g_online = nullptr;
 
 const char kHostAddress[] = "https://x3cef/";
 const char kHost[] = R"(<!doctype html><meta charset="utf-8"><title>x3CEF</title>
@@ -55,13 +59,13 @@ const pages = new Map();
 let focused = '';
 const order = (mod, p) => { p.frame.style.zIndex = mod === focused ? 2147483647 : p.z; };
 const x3 = {
-  page(mod, url, z) {
+  page(mod, url, z, name) {
     x3.remove(mod);
     const frame = document.createElement('iframe');
     const p = {frame, z, origin: '*', ready: false, waiting: []};
     // nui: has no origin that URL knows of; the frame only ever shows the mod's own page or what it may load
     try { const o = new URL(url).origin; if (o !== 'null') p.origin = o; } catch {}
-    frame.name = 'x3cef:' + mod;
+    frame.name = name;
     frame.allow = 'autoplay; clipboard-write; fullscreen; gamepad; local-network-access; local-network; loopback-network';
     frame.onload = () => { p.ready = true; for (const m of p.waiting.splice(0)) frame.contentWindow.postMessage(m, p.origin); if (mod === focused) frame.focus(); };
     frame.src = url;
@@ -244,6 +248,7 @@ struct Page {
     fs::path folder; // empty for a page by address
     std::string file, origin;
     int flags = 0;
+    std::string secret; // in its iframe's name, which a page can change: it cannot take another mod's
 };
 std::mutex g_lock; // for the pages, which are read on Chromium's network threads
 std::map<std::string, Page> g_pages;
@@ -302,12 +307,19 @@ std::string mod_of(const std::string& origin)
     return "";
 }
 
+// An iframe's name, x3cef:<mod>:<secret>, as those two; empty for any other name.
+std::pair<std::string, std::string> read_name(const std::string& name)
+{
+    const std::size_t end = name.find(':', 6);
+    return name.starts_with("x3cef:") && end != name.npos ? std::pair{name.substr(6, end - 6), name.substr(end + 1)} : std::pair<std::string, std::string>{};
+}
+
 // The mod whose iframe a frame is, or is inside of.
 std::string mod_of(CefRefPtr<CefFrame> frame)
 {
     for (; frame && frame->IsValid() && !frame->IsMain(); frame = frame->GetParent())
-        if (const std::string name = frame->GetName(); name.starts_with("x3cef:"))
-            return name.substr(6);
+        if (const auto [mod, secret] = read_name(frame->GetName()); !secret.empty() && page_of(mod).secret == secret)
+            return mod;
     return "";
 }
 
@@ -317,7 +329,7 @@ public:
     int status = 200;
     std::string mime = "text/plain", body, allow_origin = "*";
     fs::path file; // instead of the body
-    bool page = false;
+    bool offline = false; // of a mod whose pages may not use the network
     bool refused = false; // fails, as a server that cannot be reached
     std::string mod, call; // instead of both: the mod's callback
 
@@ -414,7 +426,7 @@ public:
         response->SetHeaderByName("Access-Control-Allow-Headers", "*, Content-Type", true);
         response->SetHeaderByName("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS", true);
         response->SetHeaderByName("X-Content-Type-Options", "nosniff", true);
-        if (page) // web sockets do not come past GetResourceRequestHandler
+        if (offline) // web sockets do not come past GetResourceRequestHandler; workers and pictures have a policy of their own
             response->SetHeaderByName("Content-Security-Policy", "connect-src 'self' x3cef: nui: https: data: blob:", true);
         if (!file.empty()) {
             response->SetHeaderByName("Accept-Ranges", "bytes", true);
@@ -471,6 +483,7 @@ private:
 void find_file(const std::string& mod, std::string path, Answer& answer)
 {
     const Page page = page_of(mod);
+    answer.offline = !(page.flags & kNetwork);
     answer.status = 404;
     answer.body = "not found";
     if (page.folder.empty() || path.find_first_of("\\:") != path.npos || path.find('\0') != path.npos)
@@ -497,7 +510,6 @@ void find_file(const std::string& mod, std::string path, Answer& answer)
     const std::string mime = kind == "js" || kind == "mjs" ? "text/javascript" : kind == "wasm" ? "application/wasm" : CefGetMimeType(kind).ToString();
     answer.status = 200;
     answer.mime = mime.empty() ? "application/octet-stream" : mime;
-    answer.page = answer.mime == "text/html" && !(page.flags & kNetwork);
     answer.file = file;
 }
 
@@ -515,6 +527,8 @@ CefRefPtr<CefResourceHandler> answer(CefRefPtr<CefFrame> frame, const std::strin
         out->body = at.path.empty() ? kHost : "";
     } else if (at.what == Address::file) {
         find_file(at.mod, at.path, *out);
+        if (from.empty() && !initiator.empty())
+            out->allow_origin = "https://x3cef"; // a web site inside a mod's page may not read mods' files
         if (out->status == 404)
             say("[%s] not found: %s", at.mod.c_str(), url.c_str());
     } else if (at.what == Address::call && !page_of(at.mod).file.empty()) {
@@ -527,9 +541,7 @@ CefRefPtr<CefResourceHandler> answer(CefRefPtr<CefFrame> frame, const std::strin
             say("[%s] refused: a page may only call its own mod, not %s", from.empty() ? initiator.c_str() : from.c_str(), url.c_str());
         }
     } else {
-        std::string who = mod_of(frame);
-        if (who.empty())
-            who = from;
+        const std::string who = from.empty() ? mod_of(frame) : from; // the frame, for a web site or a sandbox inside a mod's page
         if (page_of(who).flags & kNetwork)
             return nullptr;
         out->refused = true;
@@ -617,14 +629,15 @@ public:
                 const std::size_t slash = url.find('/', url.find("//") + 2);
                 page.origin = url.substr(0, slash);
             }
-            if (page.flags & kNetwork)
-                network(true);
+            std::random_device random; // the system's, for secrets
+            page.secret = std::to_string(random()) + std::to_string(random()) + std::to_string(random()) + std::to_string(random());
             {
                 std::lock_guard held(g_lock);
                 g_pages[mod] = page;
             }
+            network_as_needed();
             seen_.erase(mod);
-            run("x3.page(" + quoted(mod) + "," + quoted(url) + "," + std::to_string(m.number(4)) + ")");
+            run("x3.page(" + quoted(mod) + "," + quoted(url) + "," + std::to_string(m.number(4)) + "," + quoted("x3cef:" + mod + ":" + page.secret) + ")");
             break;
         }
         case Kind::remove: {
@@ -632,6 +645,7 @@ public:
                 std::lock_guard held(g_lock);
                 g_pages.erase(mod);
             }
+            network_as_needed();
             run("x3.remove(" + quoted(mod) + ")");
             break;
         }
@@ -699,13 +713,29 @@ public:
         set(CefRequestContext::GetGlobalContext(), "proxy", way_out(on));
     }
 
+    void network_as_needed()
+    {
+        std::string mods = "\n";
+        {
+            std::lock_guard held(g_lock);
+            for (const auto& [mod, page] : g_pages)
+                if (page.flags & kNetwork)
+                    mods += mod + "\n";
+        }
+        if (g_online && mods.size() < kOnlineSize)
+            std::memcpy(g_online, mods.c_str(), mods.size() + 1);
+        network(mods.size() > 1);
+    }
+
     // What Chromium itself would send, for no page: these stay off with X3CEF_NETWORK too.
     void no_calls_home()
     {
         const CefRefPtr<CefPreferenceManager> own = CefPreferenceManager::GetGlobalPreferenceManager(), pages = CefRequestContext::GetGlobalContext();
         set(own, "proxy", way_out(false)); // its own connections (updates) do not take the pages' way
-        const CefRefPtr<CefValue> off = CefValue::Create();
+        const CefRefPtr<CefValue> off = CefValue::Create(), never = CefValue::Create();
         off->SetBool(false);
+        never->SetInt(2);
+        set(pages, "net.network_prediction_options", never); // no looking up or connecting ahead (<link rel=preconnect>), which no handler sees
         set(own, "component_updates.component_updates_enabled", off);
         for (const char* name : {"autofill.profile_enabled", "autofill.credit_card_enabled", "credentials_enable_service", "search.suggest_enabled", "safebrowsing.enabled"})
             set(pages, name, off);
@@ -965,19 +995,36 @@ public:
         for (const char* scheme : {"x3cef", "nui"})
             registrar->AddCustomScheme(scheme, CEF_SCHEME_OPTION_STANDARD | CEF_SCHEME_OPTION_SECURE | CEF_SCHEME_OPTION_CORS_ENABLED | CEF_SCHEME_OPTION_FETCH_ENABLED);
     }
+    void OnBeforeChildProcessLaunch(CefRefPtr<CefCommandLine> line) override { line->AppendSwitchWithValue("game", std::to_string(g_game)); }
     void OnContextInitialized() override { ready(); }
     void OnContextCreated(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context) override
     {
         std::string mod;
         if (const Address at = read_address(frame->GetURL()); at.what == Address::file)
             mod = at.mod;
-        else if (const std::string name = frame->GetName(); name.starts_with("x3cef:"))
-            mod = name.substr(6);
+        else
+            mod = read_name(frame->GetName()).first;
+        // Calls (WebRTC) reach the network past every handler and policy, so only pages that may use it have them.
+        if (!may_call(frame))
+            for (const char* name : {"RTCPeerConnection", "webkitRTCPeerConnection"})
+                context->GetGlobal()->DeleteValue(name);
         if (!mod.empty())
             context->GetGlobal()->SetValue("GetParentResourceName", CefV8Value::CreateFunction("GetParentResourceName", new NameOf(mod)), V8_PROPERTY_ATTRIBUTE_NONE);
     }
 
 private:
+    // By the nearest address around the frame: an empty or made-up one (about:, data:, blob:) is its parent's doing.
+    static bool may_call(CefRefPtr<CefFrame> frame)
+    {
+        for (; frame; frame = frame->GetParent()) {
+            const std::string url = frame->GetURL();
+            if (const Address at = read_address(url); at.what == Address::file)
+                return g_online && std::strstr(g_online, ("\n" + at.mod + "\n").c_str());
+            if (url.starts_with("http"))
+                return read_address(url).what == Address::outside; // a web site: only a mod with the network can have loaded it
+        }
+        return false;
+    }
     IMPLEMENT_REFCOUNTING(App);
 };
 
@@ -994,17 +1041,20 @@ CEF_BOOTSTRAP_EXPORT int RunWinMain(HINSTANCE self, LPWSTR, int, void* sandbox, 
 {
     const CefMainArgs arguments(self);
     const CefRefPtr<App> app(new App);
+    const CefRefPtr<CefCommandLine> line = CefCommandLine::CreateCommandLine();
+    line->InitFromString(GetCommandLineW());
+    auto number = [&](const char* name) { return std::strtoull(line->GetSwitchValue(name).ToString().c_str(), nullptr, 10); };
+    g_game = static_cast<unsigned long>(number("game"));
+    if (line->GetSwitchValue("type") == "renderer") // now: the sandbox closes in CefExecuteProcess
+        if (const HANDLE online = OpenFileMappingW(FILE_MAP_READ, FALSE, shared_name(g_game, L"online").c_str()))
+            g_online = static_cast<char*>(MapViewOfFile(online, FILE_MAP_READ, 0, 0, kOnlineSize));
     const int code = CefExecuteProcess(arguments, app, sandbox); // Chromium's helper processes come this way too
     if (code >= 0)
         return code;
 
-    const CefRefPtr<CefCommandLine> line = CefCommandLine::CreateCommandLine();
-    line->InitFromString(GetCommandLineW());
-    auto number = [&](const char* name) { return std::strtoull(line->GetSwitchValue(name).ToString().c_str(), nullptr, 10); };
     const std::wstring folder = own_folder();
     g_log_path = CefString(folder + L"browser.log").ToString();
     DeleteFileW((folder + L"browser.log").c_str());
-    g_game = static_cast<unsigned long>(number("game"));
     LUID luid{};
     if (std::sscanf(line->GetSwitchValue("luid").ToString().c_str(), "%ld,%lu", &luid.HighPart, &luid.LowPart) != 2) {
         say("x3CEF.dll starts this program; it does nothing alone");
@@ -1016,6 +1066,8 @@ CEF_BOOTSTRAP_EXPORT int RunWinMain(HINSTANCE self, LPWSTR, int, void* sandbox, 
         say("the game's block is missing or of another x3CEF version");
         return 1;
     }
+    if (const HANDLE online = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, kOnlineSize, shared_name(g_game, L"online").c_str()))
+        g_online = static_cast<char*>(MapViewOfFile(online, FILE_MAP_WRITE, 0, 0, kOnlineSize));
     const HANDLE from_game = reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(number("in")));
     g_to_game = reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(number("out")));
     SetHandleInformation(from_game, HANDLE_FLAG_INHERIT, 0);

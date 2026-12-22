@@ -50,6 +50,27 @@ async function checks(port) {
     w.onmessage = e => done(e.data); w.onerror = () => done('refused');
   });
   check('no network: worker', t === 'refused', t);
+  t = await new Promise(done => {
+    const w = new Worker(`/worker.js?port=${port}`);
+    w.onmessage = e => done(e.data); w.onerror = () => done('refused');
+  });
+  check("no network: a worker file's socket", t === 'refused', t);
+  const mine = window.name;
+  window.name = 'x3cef:other'; // a mod that may use the network
+  await new Promise(done => setTimeout(done, 300)); // the name goes to another process
+  check("no network: under another mod's name", !(await works(fetch(`http://127.0.0.1:${port}/quiet-name`, {mode: 'no-cors'}).then(() => ({ok: true})))), 'answered');
+  window.name = mine;
+  const inner = document.createElement('iframe'); // an empty frame has a window of its own
+  document.body.append(inner);
+  check('no network: calls', typeof RTCPeerConnection === 'undefined' && !inner.contentWindow.RTCPeerConnection && !inner.contentWindow.webkitRTCPeerConnection, 'there');
+  inner.remove();
+  try { // a call's relay server, by TCP; the test's own server says whether it was reached
+    const c = new RTCPeerConnection({iceTransportPolicy: 'relay', iceServers: [{urls: `turn:127.0.0.1:${port}?transport=tcp`, username: 'u', credential: 'p'}]});
+    c.createDataChannel('d');
+    await c.setLocalDescription();
+    await new Promise(done => setTimeout(done, 1500));
+    c.close();
+  } catch {}
   check('no window', window.open('nui://tester/') === null, 'opened');
   check('keeps things', (localStorage.setItem('k', 'v'), localStorage.getItem('k') === 'v'), 'lost');
   try { void parent.document.body; check('host is out of reach', false, 'reached'); } catch { check('host is out of reach', true); }
