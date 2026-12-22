@@ -75,12 +75,21 @@ drawn at 160 of 255 (`kOnProps`); at dusk, measured from a picture, it is as dar
 about a hundred times brighter. Its panel has the ordinary material of any prop, with no setting for light. The game's lit
 screens are panels of their own, models named `le_screen_*` ("le" also names its lamps' bulbs and tubes), whose material
 has one (`0x5EEBED48`: 6 to 666 on the lamps looked at) and two places for a picture (`0xC8E8C282`, `0xAD65ABA5`). They
-have no render target. `le_screen_blank_16x9` is 0.54 x 0.30 m and lies on its back, picture to the sky; its three
-materials all give off light, at 1. Being tried, **not seen in the game yet**: standing one up over each television, putting
-our texture in those places with the game's own setter (`0x4F66840`; it takes the texture's view, at `+0x28` of the texture,
-not the texture: seen by reading a running game) and turning the light up (`0x4F96890`), in `x3cef_screentest glow`. A lamp
-in front of each television (`DRAW_LIGHT_WITH_RANGE`, `x3cef_screentest light`) does light the page, seen in the game, but
-leaves a white spot on the glass.
+have no render target. `le_screen_blank_16x9` is 0.532 x 0.298 m and lies on its back, picture to the sky; its three
+materials all give off light, at 1. Standing one up over a television with our texture in those places, by the game's own
+setter (`0x4F66840`; it takes the texture's view, at `+0x28` of the texture, not the texture), and the light at 100
+(`0x4F96890`) **looks right at night in the game**. A lamp in front of the television lights the page too, but leaves a
+white spot on the glass.
+
+`x3cef_screen_panel` does that. **A page for each**: a model's materials are shared by every prop of it, so changing those
+shows one page on all. The game has a function that gives one prop a copy (`0x953A00`, called with what `+0x28` of the prop
+points at; bit `0x10` at `+0x127` says it has one, `0x5094FA0` finds it, which the drawing code asks, `0x5238060` drops it,
+as does the prop's end). Its render targets on props use it. Not seen on a panel in the game yet.
+
+**Fitting it**: `x3cef_screen_fit` reads the television's glass from its model: the mesh (`+0x50` of the drawable) lists its
+parts, each with a material's number and a box, and the record that says which materials take a picture names the glass
+first. `prop_am_tv_02b` hangs from a ceiling and leans forward 0.18; the box gives how far, not which way. Not seen in the
+game yet. Nothing is put on the television itself then: its own page would show behind.
 
 `x3cef_focus` gives a screen the keyboard and the mouse; the cursor is drawn into its picture, and Esc lets go. Bringing the
 camera there is the mod's part, as `research\screentest` does it: a camera of type `DEFAULT_SCRIPTED_CAMERA` (Kerosene's

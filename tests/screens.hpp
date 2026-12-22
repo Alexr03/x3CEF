@@ -6,6 +6,7 @@
 
 #include "x3cef.h"
 
+#include <cmath>
 #include <cstring>
 #include <functional>
 #include <map>
@@ -72,8 +73,8 @@ void allocate(Frame* f)
     g_targets[id] = {static_cast<int>(f->in[0]), static_cast<int>(f->in[1])};
     f->out[0] = static_cast<std::uint64_t>(id);
 }
-void enter(void* lock) { CHECK(lock == g_game + 0x7663CC0 && !g_targets_lock++); }
-void leave(void* lock) { CHECK(lock == g_game + 0x7663CC0 && !--g_targets_lock); }
+void enter(void* lock) { CHECK(lock == g_game + 0xAAD44E0 || (lock == g_game + 0x7663CC0 && !g_targets_lock++)); }
+void leave(void* lock) { CHECK(lock == g_game + 0xAAD44E0 || (lock == g_game + 0x7663CC0 && !--g_targets_lock)); }
 void deallocate(Frame* f) { CHECK(f->count == 1 && g_targets.erase(static_cast<int>(f->in[0])) == 1); }
 void put_on(Frame* f)
 {
@@ -178,6 +179,64 @@ void unlock(unsigned char*)
     g_locked = false;
 }
 
+// Two lit panels of one model, and a television that leans. 101 and 102 are the panels, 103 the television.
+struct Materials {
+    std::uint64_t words[4]{}, list[1]{}, material[4]{}, buffers[1]{}, places[2]{};
+    float light[4]{0, 1, 0, 0};
+};
+Materials g_shared, g_own[2];
+alignas(8) unsigned char g_effect[0xC90], g_kind[0x60], g_settings[48], g_layout[96], g_props[3][0x40], g_drawn[3][0x140], g_drawable[2][0x60], g_info[0x20], g_record[0xA0], g_mesh[0x30];
+std::uint64_t g_view[4], g_node[2], g_mesh_list[1], g_meshes[1];
+float g_boxes[24] = {-1, -1, -1, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, -0.4f, -0.2f, -0.7f, 0, 0.4f, -0.1f, -0.3f, 0};
+std::uint16_t g_uses[2] = {0, 2};
+template <class T>
+void write(void* to, std::size_t at, T value) { std::memcpy(static_cast<char*>(to) + at, &value, sizeof value); }
+void link(Materials& m)
+{
+    m.words[2] = reinterpret_cast<std::uint64_t>(m.list), m.words[3] = 1, m.list[0] = reinterpret_cast<std::uint64_t>(m.material);
+    m.material[0] = reinterpret_cast<std::uint64_t>(g_effect), m.material[1] = reinterpret_cast<std::uint64_t>(m.buffers), m.material[2] = reinterpret_cast<std::uint64_t>(m.places);
+    m.buffers[0] = reinterpret_cast<std::uint64_t>(m.light);
+}
+void* prop(const std::uint64_t* entity) { return entity[0] > 100 && entity[0] < 104 ? g_props[entity[0] - 101] : nullptr; }
+void* own(unsigned char* drawn)
+{
+    const int i = drawn == g_drawn[1];
+    CHECK(!(drawn[0x127] & 0x10) && drawn == g_drawn[i]);
+    drawn[0x127] |= 0x10;
+    g_own[i] = g_shared;
+    link(g_own[i]);
+    return &g_own[i];
+}
+void* find_own(unsigned char* drawn) { return &g_own[drawn == g_drawn[1]]; }
+void drop_own(unsigned char* drawn) { drawn[0x127] &= 0xEF; }
+void set_picture(std::uint64_t* material, std::uint16_t place, unsigned char kind, std::uint64_t view, std::uint64_t kept)
+{
+    CHECK(!kind && !kept && place < 2 && material != g_shared.material);
+    reinterpret_cast<std::uint64_t*>(material[2])[place] = view;
+}
+void set_light(std::uint64_t* material, unsigned char setting, const float* value, std::uint64_t size)
+{
+    CHECK(setting == 3 && size == 4 && material != g_shared.material);
+    (*reinterpret_cast<float**>(material[1]))[1] = *value;
+}
+void furnish()
+{
+    link(g_shared);
+    g_shared.places[0] = g_shared.places[1] = 5;
+    write(g_effect, 0, &g_kind[0]), write(g_effect, 0xC88, &g_layout[0]);
+    g_kind[4] = 3, write(g_kind, 0x50, &g_settings[0]);
+    write(g_settings, 0, 0xC8E8C282u), write(g_settings, 16, 0xAD65ABA5u), write(g_settings, 24, std::uint16_t(1)), write(g_settings, 32, 0x5EEBED48u), write(g_settings, 42, std::uint16_t(1)), g_settings[44] = 3;
+    write(g_layout, 0, std::uint16_t(1)), write(g_layout, 2 * 24 + 12, std::uint16_t(4));
+    write(g_ours, 0x28, &g_view[0]), g_view[1] = reinterpret_cast<std::uint64_t>(g_ours);
+    for (int i = 0; i < 3; ++i)
+        write(g_props[i], 0x28, &g_drawn[i][0]), write(g_drawn[i], 8, &g_drawable[i / 2][0]);
+    write(g_drawable[0], 0x10, &g_shared);
+    write(g_props[2], 0x20, &g_info[0]), write(g_info, 0x10, &g_node[0]), g_node[0] = reinterpret_cast<std::uint64_t>(g_record);
+    write(g_record, 0, g_game + 0x659D580), g_record[0x18] = 2, g_record[0x1A] = 1;
+    write(g_drawable[1], 0x50, &g_mesh_list[0]), g_mesh_list[0] = reinterpret_cast<std::uint64_t>(g_meshes), g_meshes[0] = reinterpret_cast<std::uint64_t>(g_mesh);
+    write(g_mesh, 0x10, std::uint16_t(2)), write(g_mesh, 0x18, &g_boxes[0]), write(g_mesh, 0x20, &g_uses[0]);
+}
+
 template <class F>
 void stand_in(std::uint32_t at, F* function)
 {
@@ -204,6 +263,8 @@ static void screens(const std::function<bool(const std::function<bool()>&, int)>
     stand_in(0x274DD60, &request), stand_in(0x274E030, &ready), stand_in(0x274E0A0, &failed), stand_in(0x274D7F0, &release);
     stand_in(0x3C2B660, &lookup), stand_in(0x5121690, &lock), stand_in(0x4E8ABE0, &unlock);
     stand_in(0x5204E60, &make), stand_in(0x4FB0380, &drop), stand_in(0x3B530, &dictionary_at), stand_in(0x4B40, &enter), stand_in(0x4D9DAB0, &leave);
+    stand_in(0x350170, &prop), stand_in(0x953A00, &own), stand_in(0x5094FA0, &find_own), stand_in(0x5238060, &drop_own), stand_in(0x4F66840, &set_picture), stand_in(0x4F96890, &set_light);
+    furnish();
     word(0x765F6A8) = 32732, word(0x765F6AA) = 32;
     *reinterpret_cast<void**>(g_game + 0xAB42F18) = g_buckets, *reinterpret_cast<std::uint32_t*>(g_game + 0xAB42F20) = 1, *reinterpret_cast<void**>(g_game + 0xAB42F08) = g_nodes;
     *reinterpret_cast<std::uint16_t*>(g_texture + 0x10) = 0x980;
@@ -252,6 +313,18 @@ static void screens(const std::function<bool(const std::function<bool()>&, int)>
         CHECK(x3cef_screen_draw("screen", 0, 0, 0.5f, 0.5f) && g_sprites.back().x == 0.25f && g_sprites.back().light == 255);
         CHECK(x3cef_screen_take("screen", &first) && !g_bound.count(4) && x3cef_screen_take("screen", nullptr) && g_bound.empty() && !x3cef_screen_take("screen", nullptr));
         x3cef_screen_put("screen", &first, nullptr);
+        // Lit panels: each has materials of its own, and those of the model stay as they were
+        const std::uint64_t left[2] = {101, 7}, right[2] = {102, 7}, leaning[2] = {103, 7}, view = reinterpret_cast<std::uint64_t>(g_view);
+        CHECK(x3cef_screen_panel("screen", left, 100) && !x3cef_screen_panel("none", left, 100) && !x3cef_screen_panel("screen", nullptr, 100));
+        CHECK(go_on([&] { return g_own[0].places[0] == view && g_own[0].places[1] == view && g_own[0].light[1] == 100; }) && !(g_drawn[1][0x127] & 0x10));
+        CHECK(x3cef_screen_panel("screen", right, 30) && go_on([&] { return g_own[1].places[0] == view && g_own[1].light[1] == 30; }) && g_own[0].light[1] == 100);
+        CHECK(g_shared.places[0] == 5 && g_shared.light[1] == 1);
+        g_drawn[0][0x127] = 0, g_own[0] = {}; // the game made it anew
+        CHECK(go_on([&] { return g_own[0].places[0] == view && g_own[0].light[1] == 100; }));
+        CHECK(x3cef_screen_take("screen", left) && !g_drawn[0][0x127] && g_drawn[1][0x127]); // the other goes with the screen
+        float at[6]{};
+        CHECK(!x3cef_screen_fit(left, at) && !x3cef_screen_fit(&first, at) && x3cef_screen_fit(leaning, at));
+        CHECK(std::fabs(at[0]) < 0.001f && std::fabs(at[1] + 0.15f) < 0.001f && std::fabs(at[2] + 0.5f) < 0.001f && std::fabs(at[3] - 0.245f) < 0.001f && std::fabs(at[4] - 0.8f) < 0.001f && std::fabs(at[5] - 0.4123f) < 0.001f);
     }
     // Another mod's page may not come on it
     CHECK(x3cef_page("tester", "tester-ui/index.html", 0) && x3cef_send("screen", "{\"go\":\"https://x3cef-tester/index.html\"}"));
@@ -265,7 +338,7 @@ static void screens(const std::function<bool(const std::function<bool()>&, int)>
     CHECK(x3cef_send("screen", "{\"colour\":\"#123456\"}"));
     const ULONGLONG told = GetTickCount64();
     CHECK(go_on([&] { return GetTickCount64() - told > 1500; }) && !asked("/told"));
-    CHECK(x3cef_remove("screen") && g_targets.empty() && g_bound.empty() && g_released == g_requests && !x3cef_screen_draw("screen", 0, 0, 1, 1));
+    CHECK(!g_drawn[1][0x127] && x3cef_remove("screen") && g_targets.empty() && g_bound.empty() && g_released == g_requests && !x3cef_screen_draw("screen", 0, 0, 1, 1));
 
     for (bool* const wrong : {&g_nothing, &g_refuses}) { // the game makes no texture: said, and nothing drawn
         *wrong = true;
