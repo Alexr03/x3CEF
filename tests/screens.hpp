@@ -155,7 +155,7 @@ void stand_in(std::uint32_t at, F* function)
 
 } // namespace screen_game
 
-static void screens(const std::function<bool(const std::function<bool()>&, int)>& until)
+static void screens(const std::function<bool(const std::function<bool()>&, int)>& until, int port, const std::function<bool(const char*)>& asked)
 {
     using namespace screen_game;
     struct {
@@ -216,6 +216,12 @@ static void screens(const std::function<bool(const std::function<bool()>&, int)>
     // Another mod's page may not come on it
     CHECK(x3cef_page("tester", "tester-ui/index.html", 0) && x3cef_send("screen", "{\"go\":\"https://x3cef-tester/index.html\"}"));
     CHECK(x3cef_send("screen", "{\"colour\":\"#123456\"}") && go_on([&] { return shown(0x123456); }));
+    // What the mod says is for its own page, not for a web site the screen has gone to
+    CHECK(x3cef_screen("screen", "screen-ui/index.html", kWidth, kHeight, X3CEF_NETWORK) && x3cef_screen_put("screen", &first, nullptr));
+    CHECK(x3cef_send("screen", ("{\"go\":\"http://127.0.0.1:" + std::to_string(port) + "/site\"}").c_str()) && go_on([&] { return asked("/there"); }));
+    CHECK(x3cef_send("screen", "{\"colour\":\"#123456\"}"));
+    const ULONGLONG told = GetTickCount64();
+    CHECK(go_on([&] { return GetTickCount64() - told > 1500; }) && !asked("/told"));
     CHECK(x3cef_remove("screen") && g_targets.empty() && g_bound.empty() && g_released == g_requests && !x3cef_screen_draw("screen", 0, 0, 1, 1));
 
     g_nothing = true; // the game makes no texture: said, and nothing drawn

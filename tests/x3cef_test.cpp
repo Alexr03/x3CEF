@@ -141,8 +141,10 @@ static int listen_here()
                 std::lock_guard held(g_asked_lock);
                 g_asked.insert(line);
             }
-            const char answer[] = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi";
-            send(s, answer, sizeof answer - 1, 0);
+            // A web site that a screen may go to, and that passes on what it is told
+            const std::string page = line.starts_with("GET /site ") ? "<script>addEventListener('message', () => fetch('/told')); fetch('/there')</script>" : "hi";
+            const std::string answer = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: " + std::to_string(page.size()) + "\r\nConnection: close\r\n\r\n" + page;
+            send(s, answer.data(), static_cast<int>(answer.size()), 0);
             closesocket(s);
         }
     }).detach();
@@ -539,7 +541,10 @@ int main(int count, char** arguments)
     else if (mode == "example")
         example("frame-example.ppm");
     else if (mode == "screens")
-        screens(until);
+        screens(until, listen_here(), [](const char* what) {
+            std::lock_guard held(g_asked_lock);
+            return std::any_of(g_asked.begin(), g_asked.end(), [&](const std::string& line) { return line.find(what) != line.npos; });
+        });
     else if (mode == "pictures")
         pictures();
     else

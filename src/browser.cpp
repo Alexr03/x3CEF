@@ -662,6 +662,7 @@ public:
             say("[%s] the screen's memory is not there", name_.c_str());
             return;
         }
+        origin_ = origin_of(url);
         CefWindowInfo window;
         window.SetAsWindowless(nullptr);
         CefBrowserSettings settings;
@@ -679,10 +680,18 @@ public:
     }
     void send(const std::string& json)
     {
-        if (loaded_)
-            browser_->GetMainFrame()->ExecuteJavaScript("window.postMessage(" + json + ",'*')", "", 0);
-        else
+        if (closed_)
+            return;
+        if (!loaded_ || !browser_) {
             waiting_.push_back(json);
+            return;
+        }
+        // Only for the mod's own page: a screen with the network may have gone to a web site.
+        const CefRefPtr<CefFrame> frame = browser_->GetMainFrame();
+        if (!frame || origin_.empty() || origin_of(frame->GetURL()) != origin_)
+            say("[%s] a message was dropped: the screen shows another site", name_.c_str());
+        else
+            frame->ExecuteJavaScript("window.postMessage(" + json + ",'" + origin_ + "')", "", 0);
     }
     void reload()
     {
@@ -702,7 +711,13 @@ public:
         if (closed_)
             close();
     }
-    void OnBeforeClose(CefRefPtr<CefBrowser>) override { browser_ = nullptr; }
+    void OnBeforeClose(CefRefPtr<CefBrowser>) override
+    {
+        browser_ = nullptr;
+        closed_ = true;
+        loaded_ = false;
+        waiting_.clear();
+    }
     void OnLoadEnd(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, int status) override
     {
         if (!frame->IsMain())
@@ -751,7 +766,14 @@ public:
     }
 
 private:
+    static std::string origin_of(const CefString& url)
+    {
+        CefURLParts parts;
+        return CefParseURL(url, parts) ? CefString(&parts.origin).ToString() : "";
+    }
+
     const std::string name_;
+    std::string origin_; // of the page the mod gave
     const int width_, height_;
     HANDLE section_ = nullptr;
     ScreenBlock* block_ = nullptr;
