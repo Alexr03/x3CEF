@@ -1,0 +1,9 @@
+<!doctype html>
+<script>
+(async () => {
+  const picture = await new Promise(done => { const i = new Image(); i.onload = () => done('picture'); i.onerror = () => done('no picture'); i.src = 'x3cef://tester/dot.svg'; });
+  const echo = await fetch('https://tester/echo', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{"e":"echo"}'}).then(r => r.json()).then(r => r.e, String);
+  localStorage.setItem('here', 'kept');
+  parent.postMessage([GetParentResourceName(), location.origin, picture, echo, localStorage.getItem('here')].join(' '), '*');
+})().catch(e => parent.postMessage(String(e), '*'));
+</script>

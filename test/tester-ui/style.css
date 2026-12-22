@@ -1,0 +1,11 @@
+/* No background: the game shows through everything not drawn here. x3cef_test.cpp knows these places. */
+body { margin: 0; overflow: hidden; font: 16px "Segoe UI", sans-serif; }
+body > * { position: absolute; box-sizing: border-box; }
+#solid, #half { left: 0; width: 40px; height: 40px; background: #0080ff; }
+#solid { top: 0; }
+#half { top: 40px; opacity: .5; }
+#text { left: 100px; top: 100px; width: 300px; height: 40px; }
+#button { left: 100px; top: 200px; width: 100px; height: 40px; cursor: pointer; }
+#list { left: 300px; top: 200px; width: 200px; height: 40px; background: #fff; color: #000; }
+#scroll { left: 600px; top: 100px; width: 200px; height: 100px; overflow: auto; }
+#scroll div { height: 1000px; }

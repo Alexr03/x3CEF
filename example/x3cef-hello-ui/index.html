@@ -1,0 +1,45 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Hello from x3CEF</title>
+<style>
+  body { margin: 0; height: 100vh; display: grid; place-items: center; font: 18px "Segoe UI", sans-serif; color: #e8f1ff; }
+  main { width: 460px; padding: 28px 32px; background: rgb(0 0 0 / .85); border-left: 4px solid #0080ff; }
+  main[hidden] { display: none; }
+  h1 { margin: 0 0 4px; font-size: 28px; }
+  p { margin: 0 0 20px; color: #a9bbd4; }
+  label { display: block; margin-bottom: 6px; }
+  input, button { box-sizing: border-box; height: 44px; font: inherit; color: inherit; border: 1px solid #35506f; background: #0b131d; }
+  input { width: 100%; padding: 0 12px; }
+  button { margin-top: 16px; padding: 0 20px; cursor: pointer; }
+  button.main { background: #0066cc; border-color: #0080ff; }
+  button:hover { border-color: #e8f1ff; }
+  :focus-visible { outline: 2px solid #0080ff; outline-offset: 2px; }
+  output { display: block; min-height: 24px; margin-top: 16px; }
+</style>
+<main hidden>
+  <h1>Hello</h1>
+  <p>A web page in the game. Esc or F3 closes it.</p>
+  <form>
+    <label for="name">Your name</label>
+    <input id="name" autocomplete="off">
+    <button class="main">Greet the mod</button>
+    <button type="button" id="close">Close</button>
+  </form>
+  <output></output>
+</main>
+<script>
+  const main = document.querySelector('main'), name = document.querySelector('#name'), output = document.querySelector('output');
+  const call = (what, data = {}) => fetch(`https://${GetParentResourceName()}/${what}`, {method: 'POST', body: JSON.stringify(data)}).then(r => r.json());
+
+  addEventListener('message', ({data}) => {
+    main.hidden = data.action !== 'open';
+    if (!main.hidden) name.focus();
+  });
+  document.querySelector('form').onsubmit = async e => {
+    e.preventDefault();
+    const {bytes, seconds} = await call('greet', {name: name.value});
+    output.textContent = `Hello ${name.value || 'you'}. The mod read ${bytes} bytes; this PC has been on for ${Math.floor(seconds / 3600)} hours.`;
+  };
+  document.querySelector('#close').onclick = () => call('close');
+  addEventListener('keydown', e => { if (e.key === 'Escape' || e.key === 'F3') { e.preventDefault(); call('close'); } });
+</script>

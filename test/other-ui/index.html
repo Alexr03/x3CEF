@@ -1,0 +1,7 @@
+<!doctype html>
+<script>
+addEventListener('message', async e => {
+  const answer = await fetch(`http://127.0.0.1:${e.data.port}/loud`, {mode: 'no-cors'}).then(() => 'reached', String);
+  fetch('https://other/net', {method: 'POST', body: JSON.stringify(answer)});
+});
+</script>
