@@ -90,9 +90,8 @@ static_assert(name64("le_screen_tv_16x9_02a") == 0xD0DA91E7FD8CD114); // 21
 
 const char kName[] = "screentest", kHint[] = "screentest-hint";
 const std::vector<const char*> kRows[] = {
-    {"prop_am_tv_01a", "prop_am_tv_02a", "prop_am_tv_02b", "prop_am_tv_03a", "prop_am_tv_03b", "prop_am_tv_04b"},
-    {"prop_am_tv_05a", "prop_am_tv_07a", "prop_am_tv_08b", "prop_am_tv_10a", "prop_am_tv_11a", "prop_am_monitor_crt_01a", "prop_am_monitor_lcd_01a", "prop_am_monitor_lcd_01d",
-     "prop_am_monitor_lcd_01g"}};
+    {"prop_am_tv_02b", "prop_am_tv_03b", "prop_am_tv_04b"}, // from a ceiling, as in the Rusty Anchor, and the largest
+    {"prop_am_tv_05a", "prop_am_tv_07a", "prop_am_monitor_lcd_01a"}};
 
 HMODULE g_self = nullptr;
 std::wstring g_folder;
@@ -418,7 +417,7 @@ void script()
             x3cef_page(kHint, "x3cef-screentest-ui/hint.html", 0);
             drop_pages();
             std::istringstream words(site ? asked : "x3cef-screentest-ui/index.html");
-            for (std::string page; g_pages.size() < 6 && words >> page;) {
+            for (std::string page; g_pages.size() < 3 && words >> page;) {
                 const std::string name = kName + std::to_string(g_pages.size() + 1);
                 if (site ? x3cef_screen(name.c_str(), page.c_str(), 1280, 720, X3CEF_NETWORK) : x3cef_screen(name.c_str(), page.c_str(), 1024, 576, 0))
                     g_pages.push_back(name);
