@@ -329,7 +329,7 @@ public:
     int status = 200;
     std::string mime = "text/plain", body, allow_origin = "*";
     fs::path file; // instead of the body
-    bool offline = false; // of a mod whose pages may not use the network
+    std::string reach; // what its page or worker may connect to; empty for a mod with the network
     bool refused = false; // fails, as a server that cannot be reached
     std::string mod, call; // instead of both: the mod's callback
 
@@ -426,8 +426,8 @@ public:
         response->SetHeaderByName("Access-Control-Allow-Headers", "*, Content-Type", true);
         response->SetHeaderByName("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS", true);
         response->SetHeaderByName("X-Content-Type-Options", "nosniff", true);
-        if (offline) // web sockets do not come past GetResourceRequestHandler; workers and pictures have a policy of their own
-            response->SetHeaderByName("Content-Security-Policy", "connect-src 'self' x3cef: nui: https: data: blob:", true);
+        if (!reach.empty()) // web sockets do not come past GetResourceRequestHandler; workers and pictures have a policy of their own
+            response->SetHeaderByName("Content-Security-Policy", "connect-src " + reach, true);
         if (!file.empty()) {
             response->SetHeaderByName("Accept-Ranges", "bytes", true);
             if (status == 206)
@@ -483,7 +483,12 @@ private:
 void find_file(const std::string& mod, std::string path, Answer& answer)
 {
     const Page page = page_of(mod);
-    answer.offline = !(page.flags & kNetwork);
+    if (!(page.flags & kNetwork)) {
+        answer.reach = "'self' x3cef: nui: data: blob: https://" + mod;
+        std::lock_guard held(g_lock);
+        for (const auto& [name, other] : g_pages) // not https: as such, which WebTransport takes past every handler
+            answer.reach += " https://x3cef-" + name + " https://cfx-nui-" + name;
+    }
     answer.status = 404;
     answer.body = "not found";
     if (page.folder.empty() || path.find_first_of("\\:") != path.npos || path.find('\0') != path.npos)

@@ -60,6 +60,10 @@ async function checks(port) {
   await new Promise(done => setTimeout(done, 300)); // the name goes to another process
   check("no network: under another mod's name", !(await works(fetch(`http://127.0.0.1:${port}/quiet-name`, {mode: 'no-cors'}).then(() => ({ok: true})))), 'answered');
   window.name = mine;
+  const transport = `try { const t = new WebTransport('https://127.0.0.1:${port}/'); t.ready.catch(() => {}); t.closed.catch(() => {}); } catch {}`;
+  (0, eval)(transport); // QUIC: the test's own server says whether anything came
+  new Worker(URL.createObjectURL(new Blob([transport])));
+  await new Promise(done => setTimeout(done, 1000));
   const inner = document.createElement('iframe'); // an empty frame has a window of its own
   document.body.append(inner);
   check('no network: calls', typeof RTCPeerConnection === 'undefined' && !inner.contentWindow.RTCPeerConnection && !inner.contentWindow.webkitRTCPeerConnection, 'there');

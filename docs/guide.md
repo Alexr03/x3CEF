@@ -55,7 +55,7 @@ const answer = await fetch(`https://${GetParentResourceName()}/save`, {
 
 | Address | What it is |
 | --- | --- |
-| `https://x3cef-mymod/file`, `x3cef://mymod/file` | The mod's files. Any mod's page may use them. The page itself is loaded from the `https` one, so relative paths work |
+| `https://x3cef-mymod/file`, `x3cef://mymod/file` | The mod's files. Any mod's page may use them. Without the network, a script reads a mod that registered later by `x3cef://` only. The page itself is loaded from the `https` one, so relative paths work |
 | `nui://mymod/file`, `https://cfx-nui-mymod/file` | The same files, by FiveM's names |
 | `https://mymod/save` | The mod's callback `save`. Only for its own page |
 

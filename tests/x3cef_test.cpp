@@ -121,6 +121,15 @@ static int listen_here()
     CHECK(bind(door, reinterpret_cast<sockaddr*>(&at), sizeof at) == 0 && listen(door, 16) == 0);
     int size = sizeof at;
     getsockname(door, reinterpret_cast<sockaddr*>(&at), &size);
+    const SOCKET quic = socket(AF_INET, SOCK_DGRAM, 0);
+    CHECK(bind(quic, reinterpret_cast<sockaddr*>(&at), sizeof at) == 0);
+    std::thread([quic] {
+        char text[2048];
+        while (recv(quic, text, sizeof text, 0) > 0) {
+            std::lock_guard held(g_asked_lock);
+            g_asked.insert("something by UDP");
+        }
+    }).detach();
     std::thread([door] {
         for (SOCKET s; (s = accept(door, nullptr, nullptr)) != INVALID_SOCKET;) {
             char text[2048]{};
