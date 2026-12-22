@@ -3,8 +3,8 @@
 Looked into on 2026-12-22, for build 1.0.2.1 under Vodka 0.8.1. Read from the executable, the native lists of VISE
 (rage.tools' names) and ScriptHook VI, and Vodka's source. A still picture on televisions has been **seen in the game**
 (2026-12-22), and so have live pages (`src\screens.cpp`): a web site on televisions, walked up to and used with the mouse
-and the keyboard. That run split the page on some models and showed it too bright. Both are changed since (sections 1
-and 4), and **not yet seen in the game**.
+and the keyboard, whole on each model since every page has a target of its own (section 1). After dark they are far too
+dark: section 4.
 
 FiveM makes a page into a texture of the game's (`CREATE_DUI`, `CREATE_RUNTIME_TEXTURE_FROM_DUI_HANDLE`). A mod then
 draws that texture as a sprite on a prop's screen, or puts it in place of one of the game's own textures.
@@ -36,7 +36,9 @@ Seen in the game with a 512 x 512 target, fourth argument 0, bound to each model
 
 - `prop_am_tv_02a`, `02b`, `03a` and `03b` show the whole target. `01a` shows the part from 25 % to 81 % of its height,
   `04b` the lowest 56 %: measured from a picture, and in `kAreas`.
-- `prop_am_tv_02d` and `04a` stay dark, though the game takes the target and names it when asked. Why is not known.
+- `prop_am_tv_02d` and `04a` stay dark, and will: which of a model's materials take the picture is in a record of the model's
+  (kind 34; four pairs from `+0x18`, 16 bytes apart: material, setting, 1 if there is one). `02d`'s record names none,
+  `04a`'s only the glass. Those that work name the panel behind the glass, and the glass. Read from a running game.
 - `_0xDFBDBA6EC647BCFA`, taken for "is ready", says 0 even where the picture shows.
 - Models with a screen, by the game's own count: those, `prop_am_tv_05a`, `07a`, `08b`, `10a`, `11a`,
   `prop_am_monitor_crt_01a`, `prop_am_monitor_lcd_01a`, `01d`, `01g`. Without: `prop_am_tv_menu_01a` and the six
@@ -68,9 +70,14 @@ Each screen is a browser of its own in the browser process, with its own size, p
 
 ## 4. Using it
 
-**Brightness.** In daylight a television shows a picture about three times too bright, so that light colours go white:
-measured from a picture of the game with the same page drawn flat beside it. What goes on a prop is therefore drawn at
-160 of 255 (`kOnProps`). Black stays a dark grey there: that is the sky on the glass, which the game adds.
+**Brightness.** A television's page gives off no light. In sun it is about three times too bright, so what goes on a prop is
+drawn at 160 of 255 (`kOnProps`); at dusk, measured from a picture, it is as dark as a shirt beside it, and a lit sign is
+about a hundred times brighter. Its panel has the ordinary material of any prop, with no setting for light. The game's lit
+screens are panels of their own, models named `le_screen_*` ("le" also names its lamps' bulbs and tubes), whose material
+has one (`0x5EEBED48`: 6 to 666 on the lamps looked at) and two places for a picture (`0xC8E8C282`, `0xAD65ABA5`). They
+have no render target. Being tried, **not seen in the game yet**: putting our texture in those places with the game's own
+setter (`0x4F66840`), in `x3cef_screentest glow`; and as a stand-in a lamp in front of each television
+(`DRAW_LIGHT_WITH_RANGE`), which `x3cef_screentest light` sets.
 
 `x3cef_focus` gives a screen the keyboard and the mouse; the cursor is drawn into its picture, and Esc lets go. Bringing the
 camera there is the mod's part, as `research\screentest` does it: a camera of type `DEFAULT_SCRIPTED_CAMERA` (Kerosene's
