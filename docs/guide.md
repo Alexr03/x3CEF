@@ -71,7 +71,7 @@ const answer = await fetch(`https://${GetParentResourceName()}/save`, {
 ## Screens in the world
 
 A page can also go on a prop that has a screen, such as a television. It has been seen
-working in the game on some televisions. It needs the game's build 1.0.2.1; on another, `x3cef_screen` returns 0 and the rest works.
+working in the game, on televisions a mod spawned and on the game's own. It needs the game's build 1.0.2.1; on another, `x3cef_screen` returns 0 and the rest works.
 
 ```c
 // all of this on your tick, on the game's script thread
@@ -82,9 +82,13 @@ x3cef_send("mymod-tv", "{\"channel\":3}");                  // messages and call
 x3cef_remove("mymod-tv");
 ```
 
+`x3cef_screens_near(at, 25, tvs, 32)` lists the props near a point that take a picture, the game's own televisions too.
+
 A television gives off no light, so after dark its page is too dark to read. The game stands a lit panel in front of its
-own, and so can you: spawn `le_screen_tv_16x9_02a` on the glass, which `x3cef_screen_fit(&tv, fit)` measures, and put the
-screen on the panel instead of the television. `place_panel` in `research/screentest` does the sums. Not seen in the game yet.
+own: `x3cef_screen_put` then uses that by itself and returns 2, and `x3cef_screen_take` gives the television its channel
+back. The game still varies that panel's light with the show, so the page brightens and dims. When it returns 1 the page is on the television itself, and you can add a panel: spawn `le_screen_tv_16x9_02a` on the
+glass, which `x3cef_screen_fit(&tv, fit)` measures, put the screen on the panel and take it off the television. The fit is 0
+until the television has been in view, so ask again each tick. `stand_panel` in `research/screentest` does the sums.
 
 One screen can be on many props, and with `X3CEF_NETWORK` it can be a web site. `docs/dui.md` has which models work.
 

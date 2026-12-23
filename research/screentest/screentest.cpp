@@ -22,6 +22,7 @@
 #include <cstring>
 #include <mutex>
 #include <sstream>
+#include <fstream>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -36,9 +37,9 @@ constexpr std::uint64_t player_ped = 0x6471F11FF69D8A77, coords = 0x6C660BB25792
                         set_heading = 0xBA3B9AE430D463F9, freeze = 0x294E68AB82610485, request_model = 0x9DB903CF05D701C5, model_loaded = 0x622A2E49ED7C4747,
                         screens_of_model = 0xBB2B5BD41887D70D, size_of_model = 0x2FAB58182347222A, beside = 0x4F1ED7B7E7660CD7, set_visible = 0x37B27ED0E86B4B03,
                         make_camera = 0x15B993B9A8320786, drop_camera = 0x2802AEBAB1981F49, camera_on = 0x9EC7FF3778D6A435, use_cameras = 0x1B6BD1B0CCD7EE98, camera_at = 0x611B6219061182BE,
-                        camera_turn = 0xF52878E69C20597E, camera_angle = 0x77262BD6D89991A6, view_at = 0xF467A691A6ACDFDF, view_turn = 0xA7D6A859FDAD2D4A, view_angle = 0x311391AF095691A5, rotate = 0x0121BBE16337CEB2, scale = 0xCC3E4B57B7CE42AB;
+                        camera_turn = 0xF52878E69C20597E, camera_angle = 0x77262BD6D89991A6, view_at = 0xF467A691A6ACDFDF, view_turn = 0xA7D6A859FDAD2D4A, view_angle = 0x311391AF095691A5, rotate = 0x0121BBE16337CEB2, scale = 0xCC3E4B57B7CE42AB, travel = 0xA12259A42077DD3A, set_clock = 0x04D21127C5AD3A60;
 constexpr std::uint64_t all[] = {player_ped, coords, heading, forward, set_heading, freeze, request_model, model_loaded, screens_of_model, size_of_model, beside, set_visible,
-                                 make_camera, drop_camera, camera_on, use_cameras, camera_at, camera_turn, camera_angle, view_at, view_turn, view_angle, rotate, scale};
+                                 make_camera, drop_camera, camera_on, use_cameras, camera_at, camera_turn, camera_angle, view_at, view_turn, view_angle, rotate, scale, travel, set_clock};
 constexpr std::uint32_t scripted_camera = 0x19286A9; // joaat("default_scripted_camera")
 constexpr float pi = 3.14159265f; // headings and the camera's angles are radians in this game
 }
@@ -160,6 +161,7 @@ struct Television {
     Vector glass;     // the middle of its screen, in its own space
     float tilt = 0, width = 0, height = 0;
     std::string page; // the screen on it
+    bool fitted = false;
 };
 std::vector<Television> g_row;
 std::vector<std::string> g_pages; // the screens there are
@@ -170,7 +172,7 @@ float g_facing = 0;
 constexpr const char* kPanel = "le_screen_tv_16x9_02a";
 void place_panel(Television& tv)
 {
-    const float size = std::max(tv.width / 0.532f, tv.height / 0.298f); // its picture's own size; what is over goes under the frame
+    const float size = 0.99f * std::min(tv.width / 0.532f, tv.height / 0.298f); // its picture's own size, and as much smaller than the glass as the game's own is
     const float out = 0.004f + 0.01f * size;                           // from the glass, along the way it faces
     const Vector at = call<Vector>(native::beside, tv.entity, Vector{tv.glass.x, tv.glass.y - out * std::cos(tv.tilt), tv.glass.z - out * std::sin(tv.tilt), 0});
     if (!vh_spawn(name64(kPanel), at, &tv.panel) || !(tv.panel.a | tv.panel.b)) {
@@ -182,6 +184,16 @@ void place_panel(Television& tv)
     call(native::scale, tv.panel, size);
     say("panel at %.3f %.3f %.3f, leaning %.2f, %.3f times its size", at.x, at.y, at.z, tv.tilt, size);
 }
+bool stand_panel(Television& tv) // false until the game has what it draws of it, which it makes only once it is in view
+{
+    float fit[6];
+    if (!x3cef_screen_fit(&tv.entity, fit))
+        return false;
+    tv.glass = {fit[0], fit[1], fit[2], 0}, tv.tilt = fit[3], tv.width = fit[4], tv.height = fit[5], tv.fitted = true;
+    say("glass at %.3f %.3f %.3f, leaning %.2f, %.3f x %.3f", fit[0], fit[1], fit[2], fit[3], fit[4], fit[5]);
+    place_panel(tv);
+    return true;
+}
 
 void show_pages()
 {
@@ -192,6 +204,15 @@ void show_pages()
         const int put = x3cef_screen_put(tv.page.c_str(), lit ? &tv.panel : &tv.entity, nullptr);
         say("television %zu: %s on its %s: %d", i + 1, tv.page.c_str(), lit ? "panel" : "own screen", put);
     }
+}
+
+void add_panels() // to those that had none when the pages were put on
+{
+    for (Television& tv : g_row)
+        if (!tv.fitted && stand_panel(tv)) {
+            x3cef_screen_take(tv.page.c_str(), &tv.entity);
+            say("its page on its panel: %d", x3cef_screen_put(tv.page.c_str(), &tv.panel, nullptr));
+        }
 }
 
 void hide_panels()
@@ -346,19 +367,6 @@ void set_out_row(const std::vector<const char*>& models)
     }
     while (!(call(native::model_loaded, name64(kPanel)) & 0xFF) && patience-- > 0)
         vh_wait(0);
-    for (Television& tv : g_row) {
-        float fit[6];
-        int found = 0;
-        for (int i = 0; i < 60 && !(found = x3cef_screen_fit(&tv.entity, fit)); ++i) // until it is there to be drawn
-            vh_wait(0);
-        if (!found) {
-            say("a television whose glass is not known: the page goes on its own screen");
-            continue;
-        }
-        tv.glass = {fit[0], fit[1], fit[2], 0}, tv.tilt = fit[3], tv.width = fit[4], tv.height = fit[5];
-        say("glass at %.3f %.3f %.3f, leaning %.2f, %.3f x %.3f", fit[0], fit[1], fit[2], fit[3], fit[4], fit[5]);
-        place_panel(tv);
-    }
 }
 
 std::mutex g_lock;
@@ -384,12 +392,19 @@ void script()
     if (!good)
         say("not the game this was written for: it does nothing");
     for (int frames = 0; good; vh_wait(0)) {
-        if (!commands && (commands = x3console_register("x3cef_screentest", "[1|2|https://... https://...|turn|off]", "live pages on a row of televisions in front of you", &ask, nullptr) != 0))
+        if (!commands && (commands = x3console_register("x3cef_screentest", "[1|2|https://... https://...|turn|bar|theirs|off]", "live pages on a row of televisions in front of you", &ask, nullptr) != 0))
             say("ready: x3cef_screentest in x3Console");
         std::string asked;
         {
             std::lock_guard held(g_lock);
             asked.swap(g_asked);
+        }
+        if (const std::wstring order = g_folder + L"x3cef-screentest.txt"; asked.empty() && GetFileAttributesW(order.c_str()) != INVALID_FILE_ATTRIBUTES) { // a test without hands
+            {
+                std::ifstream file(order);
+                std::getline(file, asked);
+            }
+            DeleteFileW(order.c_str());
         }
         const bool site = asked.starts_with("https://") || asked.starts_with("http://");
         if (!asked.empty())
@@ -399,6 +414,26 @@ void script()
             drop_pages();
             hide_panels();
             g_row.clear();
+        } else if (asked == "bar") { // the Rusty Anchor at night, whose televisions are on
+            call(native::set_clock, 23, 0, 0, 0);
+            call(native::travel, 0, Vector{-2257.1f, -5272.5f, 3.9f, 0}, 3.57f, 1, 1, 1, 0, 0, 1);
+            answer("to the Rusty Anchor, at 23:00");
+        } else if (asked == "theirs" && !g_pages.empty()) { // the second page on the screens already there too, or off them again
+            static std::vector<Entity> theirs;
+            for (const Entity& panel : theirs)
+                x3cef_screen_take(g_pages[g_pages.size() > 1].c_str(), &panel);
+            const bool off = !theirs.empty();
+            theirs.clear();
+            const Vector at = call<Vector>(native::coords, call<Entity>(native::player_ped), 1);
+            Entity near_ones[32];
+            for (int i = 0, n = off ? 0 : x3cef_screens_near(&at.x, 25, near_ones, 32); i < n; ++i) {
+                if (std::ranges::any_of(g_row, [&](const Television& tv) { return !std::memcmp(&tv.entity, &near_ones[i], sizeof(Entity)); }))
+                    continue;
+                const Vector there = call<Vector>(native::coords, near_ones[i], 1);
+                say("a screen at %.2f %.2f %.2f: %d", there.x, there.y, there.z, x3cef_screen_put(g_pages[g_pages.size() > 1].c_str(), &near_ones[i], nullptr));
+                theirs.push_back(near_ones[i]);
+            }
+            answer(off ? "off the game's own screens" : std::to_string(theirs.size()) + " of the game's own screens have the page");
         } else if (asked == "turn") {
             g_facing += native::pi;
             for (Television& tv : g_row) {
@@ -429,13 +464,13 @@ void script()
             show_pages();
             answer(std::to_string(g_pages.size()) + (g_pages.size() == 1 ? " page on " : " pages on ") + std::to_string(g_row.size()) + " televisions");
         } else if (!asked.empty()) {
-            answer("x3cef_screentest, then 1, 2, an address (https://...), turn or off");
+            answer("x3cef_screentest, then 1, 2, an address (https://...), turn, bar, theirs or off");
         }
         for (const std::string& page : g_pages)
             x3cef_poll(page.c_str());
         x3cef_poll(kHint);
         if (!g_row.empty() && !g_pages.empty())
-            walk_up();
+            add_panels(), walk_up();
         if (frames >= 0 && ++frames % 30 == 0) // a web site is not told
             for (const std::string& page : g_pages)
                 x3cef_send(page.c_str(), ("{\"frames\":" + std::to_string(frames) + "}").c_str());

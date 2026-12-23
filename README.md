@@ -76,8 +76,8 @@ x3cef_focus("mymod", 1, 1);                         // keyboard and mouse to the
 - **It is large.** The browser takes about 340 MB on disk.
 - **Google.** While any page has the network, Chromium may make a call of its own to google.com. Without, it connects to
   nothing.
-- **Pages on screens in the world are new.** They work on [some of the game's televisions](docs/dui.md), and are too dark
-  after sunset.
+- **Pages on screens in the world are new.** They work on [the game's televisions](docs/dui.md), its own and those a mod
+  spawns, and are lit at night.
 - **Not there.** Input methods for Chinese, Japanese and Korean, file dialogs, downloads, camera and microphone.
 
 ## Build it yourself

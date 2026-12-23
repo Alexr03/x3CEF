@@ -131,22 +131,32 @@ static inline int x3cef_screen(const char* name, const char* path, int width, in
 
 /* Shows the screen on a prop whose model has one (a television, a monitor). `entity` points at the game's 16-byte
  * reference to it. `area` is the part of the model's screen texture that can be seen, as x, y, width, height from 0 to 1;
- * NULL for what x3CEF knows of the model, or all of it. One screen can be on many props. */
+ * NULL for what x3CEF knows of the model, or all of it. One screen can be on many props. 2 when it is on a lit panel: the
+ * prop is one, or a television the game has put one in front of, which gets its own channel back when you take it off. */
 static inline int x3cef_screen_put(const char* name, const void* entity, const float* area)
 {
     FARPROC f = x3cef_export_("x3cef_screen_put");
     return f ? ((int(__cdecl*)(const char*, const void*, const float*))f)(name, entity, area) : 0;
 }
 
-/* A television gives off no light, so its page is dark at night. The game stands a lit panel in front of its own, and so
- * can you: spawn le_screen_tv_16x9_02a (0.532 x 0.298 m, lying on its back, its picture to the sky), put the screen on
- * that with x3cef_screen_put, and nothing on the television. This tells where its glass is, to fit the panel to it: the middle of its front as x, y and z in the model's own
- * space (its front is to -y), how far it leans forward in radians, its width and its height in metres. 0 while the game
- * has not loaded the prop, and for a model without a screen. */
+/* A television without a panel (x3cef_screen_put gave 1) gives off no light, so its page is dark at night. Add one: spawn
+ * le_screen_tv_16x9_02a (0.532 x 0.298 m, lying on its back, its picture to the sky), put the screen on that, and take it
+ * off the television. This tells where the glass is, to fit the panel to it: the middle of its front as x, y and z in the
+ * model's own space (its front is to -y), how far it leans forward in radians, its width and its height in metres. 0 until
+ * the prop has been in view, so ask again on later ticks, and for a model without a screen. */
 static inline int x3cef_screen_fit(const void* entity, float out[6])
 {
     FARPROC f = x3cef_export_("x3cef_screen_fit");
     return f ? ((int(__cdecl*)(const void*, float*))f)(entity, out) : 0;
+}
+
+/* The props within `radius` metres of `at` (x, y, z) that take a picture, televisions above all, the nearest first: up
+ * to `most` of them into `entities`, 16 bytes each. Those that are part of the map too, which the game's own search does
+ * not tell. How many there are. Not for every tick: it looks through all props. */
+static inline int x3cef_screens_near(const float at[3], float radius, void* entities, int most)
+{
+    FARPROC f = x3cef_export_("x3cef_screens_near");
+    return f ? ((int(__cdecl*)(const float*, float, void*, int))f)(at, radius, entities, most) : 0;
 }
 
 /* Takes it off the prop again, or off all of them with NULL. */

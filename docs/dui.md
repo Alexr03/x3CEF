@@ -83,16 +83,33 @@ or `_03a`, a prop of its own, 0.532 x 0.298 m, turned up from lying on its back 
 Each panel had materials of its own (`0x953A00` makes the copy), with a 1280 x 720 picture, the same on all of them, in
 that one place; the light stayed at the model's 1.
 
-So x3CEF does the same: `x3cef_screen_put` on such a panel, drawn in full (255), and nothing on the television. Each
-screen has a render target of its own, so each panel can show another page. **Not seen in the game yet with this model.**
-`le_screen_blank_16x9` names no material, so it takes no picture that way; changing its materials by hand, with the light
-at 100, looked right at night, but one page showed on all of them. A lamp in front of the television
-(`DRAW_LIGHT_WITH_RANGE`) leaves a white spot on the glass.
+**How x3CEF does it.** A script's bind to such a panel is ignored: the `le_screen_*` are not on the game's list of 389 models
+that take a picture that way. A picture put in the panel's own materials from the script tick does not last either: for every
+frame, on a thread of its own, the game makes what it draws of the panel anew, through function `0x158` of the drawn thing's
+table (`0x35A1BD0` for props of a script, `0x9536B0` for those of the map), and drops the copy. So x3CEF gives each panel
+with a page a table of its own, a copy in which that one function first calls the game's and then puts the page in
+`EmissiveTexture` (`0xAD65ABA5`). No code is changed, every panel can show another page, and when the page is taken off the
+panel has its table back and the game's own channel comes back by itself. The picture is sRGB (format 29): with 28 the dark
+parts came out grey.
+
+**Its light.** With the same material a panel put up by a script comes out far dimmer than one of the map's; why is not
+known. `emissiveMultiplier` (`0x5EEBED48`) is set to 2.5 on the first and 0.1 on the second, so that a white page is about as
+bright on both and its text can be read (judged from pictures, in the Rusty Anchor at 23:00).
+
+**The game's own televisions.** `GET_CLOSEST_OBJECT_OF_TYPE` finds no prop that is part of the map, so
+`x3cef_screens_near` goes through the game's list of props (`0xABBE7E0`) for models that take a picture. A panel of the map
+leads to its television (`0x953850`), and `x3cef_screen_put` on a television that has one puts the page there and returns 2.
+
+All of this was seen in the game on 2026-12-22 and 23: three spawned televisions and five of the bar's, each lit, with E and
+Esc, and the bar's channel back afterwards. `le_screen_blank_16x9` names no material and takes no picture. A lamp in front
+of the television (`DRAW_LIGHT_WITH_RANGE`) leaves a white spot on the glass.
 
 **Fitting it**: `x3cef_screen_fit` reads the television's glass from its model: the mesh (`+0x50` of the drawable) lists its
 parts, each with a material's number and a box, and the record that says which materials take a picture names the glass
 first. It agrees with where the game puts its own on the `03b` to 4 mm. `prop_am_tv_02b` hangs from a ceiling and leans
-forward 0.18; the box gives how far, not which way.
+forward 0.18; the box gives how far, not which way. It tells nothing until the television has been in view, so ask each
+tick until it does. The panel fits at 0.99 x min(width / 0.532, height / 0.298) times its size, 0.004 + 0.01 x that size out
+from the glass, turned up by pi/2 plus the lean; further in, the glass shows through it.
 
 `x3cef_focus` gives a screen the keyboard and the mouse; the cursor is drawn into its picture, and Esc lets go. Bringing the
 camera there is the mod's part, as `research\screentest` does it: a camera of type `DEFAULT_SCRIPTED_CAMERA` (Kerosene's
@@ -109,6 +126,9 @@ and everything else works. It also needs a tick on the game's script thread, as 
 - Another run in the game: `research\screentest` (`--target x3cef-screentest`), `x3cef_screentest` in x3Console, with an address
   for a web site. It borrows ViceHook's script thread and object spawning, which x3CEF itself does not lean on. Read
   `x3cef.log` first: "texture ready", then "first picture".
+- The map's own panels pulse: a page on one brightens and dims with the cuts of the show it replaced (white from about 155 to
+  252 of 255), where a script's panel holds still. No number in the panel's, its television's or its drawn thing's data
+  follows it.
 - Sound that comes from the screen's place, and a `<select>`'s open list, which is not drawn on a screen.
 - Putting a page in place of one of the game's textures by name (`ADD_REPLACE_TEXTURE`), for billboards and shop signs,
   which have no target of their own. Not looked for yet.

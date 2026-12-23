@@ -30,6 +30,8 @@ constexpr std::uint32_t loader = 0x78D5450, request = 0x274DD60, ready = 0x274E0
 constexpr std::uint32_t lookup = 0x3C2B660, make = 0x5204E60, drop = 0x4FB0380, lock = 0x5121690, unlock = 0x4E8ABE0; // textures
 constexpr std::uint32_t buckets = 0xAB42F18, bucket_count = 0xAB42F20, nodes = 0xAB42F08, dictionaries = 0xAB42E88, dictionary_at = 0x3B530; // where they are found by name
 constexpr std::uint32_t prop_of = 0x350170, screen_record = 0x659D580; // a television's glass
+constexpr std::uint32_t own_materials = 0x953A00, find_own = 0x5094FA0, drop_own = 0x5238060, set_texture = 0x4F66840, set_value = 0x4F96890; // a prop's materials, and a copy for it alone
+constexpr std::uint32_t fixed_panel = 0x646F9D0, props = 0xABBE7E0, television_of = 0x953850, handle_of = 0x2A6520; // a lit panel that is part of the map: what it can do, where it and all props are found, what it belongs to; and a script's name for a prop
 }
 
 struct Entity {
@@ -234,12 +236,13 @@ void** place_of(std::uint64_t dictionary, void* texture)
 
 // A texture to write into, in rows, made as the game makes the ones it plays its own videos in: a loaded picture's
 // cannot be locked. Null for none.
-void* make_texture(int width, int height, const void* pixels)
+constexpr unsigned char kFlat = 28, kLight = 29; // red, green, blue, alpha; the second is read as light is, which the lit panels' pictures are
+void* make_texture(int width, int height, unsigned char format, const void* pixels)
 {
     struct {
         std::uint16_t width, height, depth;
         unsigned char kind, format, tiling, samples, levels, rest[5];
-    } const what{static_cast<std::uint16_t>(width), static_cast<std::uint16_t>(height), 1, 1, 28, 0, 0, 1, {}}; // 28: red, green, blue, alpha
+    } const what{static_cast<std::uint16_t>(width), static_cast<std::uint16_t>(height), 1, 1, format, 0, 0, 1, {}};
     static_assert(sizeof what == 16);
     struct {
         const void* pixels;
@@ -338,12 +341,13 @@ std::vector<unsigned char> black_picture(int width, int height)
 
 struct Target {
     Area area;
-    int light;
     int id, slot; // -1: the one slot every script shares
 };
 struct Put {
     Entity entity;
     Area area;
+    bool lit = false;
+    unsigned char* theirs = nullptr; // the game's own panel in front of that television, which has the page in its place
 };
 // The native for a new render target always takes the same slot, so a second one would be drawn over the first. Here it
 // is told another: one of the 100 the game keeps for its own, numbered in fours, taken as the game takes a new one.
@@ -362,9 +366,9 @@ int new_slot(std::uint16_t* next)
     *next += 4;
     return *next - 4;
 }
-Target new_target(const Area& area, int light, int width, int height)
+Target new_target(const Area& area, int width, int height)
 {
-    Target made{area, light, -1, -1};
+    Target made{area, -1, -1};
     void* const lock = reinterpret_cast<void*>(g_base + at::targets_lock);
     auto* const slot = reinterpret_cast<std::uint16_t*>(g_base + at::only_slot);
     reinterpret_cast<void (*)(void*)>(g_base + at::enter_lock)(lock);
@@ -381,7 +385,7 @@ Target new_target(const Area& area, int light, int width, int height)
 }
 
 template <class T>
-T& in(const void* from, std::size_t offset)
+T& in(const void* from, std::ptrdiff_t offset)
 {
     return *reinterpret_cast<T*>(reinterpret_cast<std::uintptr_t>(from) + offset);
 }
@@ -396,6 +400,223 @@ Bytes prop_of(const Entity& entity) // null once it is gone
         reinterpret_cast<void (*)(void*)>(g_base + at::leave_lock)(lock);
     }
 }
+bool has_own(Bytes drawn) { return in<unsigned char>(drawn, 0x127) & 0x10; }
+
+// The game's lit panels take no render target from a script: the game lists the models that do, and they are not on it.
+// Its own get their picture through the television behind them. For each frame, on a thread of its own, the game remakes
+// the copy of a panel's materials it draws with, by a function in the table of what it draws; so a page put in once is
+// gone before it shows. Each panel with a page therefore has a table of ours, where that function also puts the page in.
+// With the game's table back, a panel shows what it did before.
+constexpr std::size_t kRemake = 0x158 / 8, kFunctions = 64;
+struct Panel {
+    Entity entity;
+    Bytes drawn, view;
+    const char* wrong;
+};
+SRWLOCK g_panels_lock = SRWLOCK_INIT;
+auto& g_panels = *new std::vector<Panel>;
+
+// How much light a page gives. A panel put up by a script comes out far dimmer than one that is part of the map with the
+// same in its material; with these a white page is as bright on both, by eye, and its text still there to read.
+constexpr float kScriptsLight = 2.5f, kMapsLight = 0.1f;
+
+// Puts the page in what is drawn in this frame. Null, or what is wrong.
+const char* put_in(Bytes drawn, Bytes view, float light)
+{
+    constexpr std::uint32_t lit_picture = 0xAD65ABA5, lit_how_much = 0x5EEBED48; // "EmissiveTexture", "emissiveMultiplier"
+    __try {
+        const Bytes own = reinterpret_cast<Bytes (*)(Bytes)>(g_base + (has_own(drawn) ? at::find_own : at::own_materials))(drawn);
+        if (!own)
+            return "the game gave it no materials of its own";
+        const Bytes material = in<Bytes*>(own, 0x10)[0], kind = in<Bytes>(in<Bytes>(material, 0), 0);
+        bool there = false;
+        for (int n = 0; n < kind[4]; ++n) {
+            const Bytes setting = in<Bytes>(kind, 0x50) + 16 * n;
+            const std::uint32_t name = in<std::uint32_t>(setting, 0);
+            if (name == lit_picture && !setting[12]) {
+                reinterpret_cast<void (*)(Bytes, std::uint16_t, unsigned char, Bytes, void*)>(g_base + at::set_texture)(material, in<std::uint16_t>(setting, 8), 0, view, nullptr);
+                there = true;
+            } else if (name == lit_how_much && setting[12]) {
+                reinterpret_cast<void (*)(Bytes, unsigned char, const float*, std::size_t)>(g_base + at::set_value)(material, static_cast<unsigned char>(n + 1), &light, sizeof light);
+            }
+        }
+        return there ? nullptr : "its material has no lit picture";
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return "the game faulted";
+    }
+}
+
+using Remake = std::uint64_t (*)(Bytes, void*, void*, void*);
+std::uint64_t remake(Bytes drawn, void* entity, void* c, void* d)
+{
+    Bytes view = nullptr;
+    auto one = [&](const Panel& p) { return p.drawn == drawn; };
+    AcquireSRWLockShared(&g_panels_lock);
+    if (const auto found = std::ranges::find_if(g_panels, one); found != g_panels.end())
+        view = found->view;
+    ReleaseSRWLockShared(&g_panels_lock);
+    const Bytes games = in<Bytes>(in<Bytes>(drawn, 0), -16);
+    const std::uint64_t out = reinterpret_cast<Remake*>(games)[kRemake](drawn, entity, c, d);
+    if (const char* const wrong = view ? put_in(drawn, view, reinterpret_cast<std::uintptr_t>(games) == g_base + at::fixed_panel ? kMapsLight : kScriptsLight) : nullptr) {
+        AcquireSRWLockExclusive(&g_panels_lock);
+        if (const auto found = std::ranges::find_if(g_panels, one); found != g_panels.end())
+            found->wrong = wrong;
+        ReleaseSRWLockExclusive(&g_panels_lock);
+    }
+    return out;
+}
+
+// Our table for things with that one of the game's: the game's own before it, and one function another. Never freed, for
+// the game may be in the middle of using it.
+std::map<Bytes, Bytes> g_tables;
+Bytes table_for(Bytes games)
+{
+    Bytes& ours = g_tables[games];
+    if (!ours) {
+        auto* const table = new std::uint64_t[2 + kFunctions];
+        table[0] = reinterpret_cast<std::uint64_t>(games);
+        std::memcpy(table + 1, games - 8, 8 * (1 + kFunctions)); // the entry before the first says what class it is
+        table[2 + kRemake] = reinterpret_cast<std::uint64_t>(&remake);
+        ours = reinterpret_cast<Bytes>(table + 2);
+    }
+    return ours;
+}
+bool is_ours(Bytes table)
+{
+    return std::ranges::any_of(g_tables, [&](const auto& pair) { return pair.second == table; });
+}
+
+bool is_panel_of(Bytes prop, Bytes television)
+{
+    if (prop[0x30] != 4 || (in<std::uint32_t>(prop, 0xB4) & 0x3E) != 0x36 || !in<Bytes>(prop, 0x20))
+        return false;
+    const std::uint64_t model = in<std::uint64_t>(in<Bytes>(prop, 0x20), 0x60);
+    return (model == kLit[0] || model == kLit[1]) && reinterpret_cast<Bytes (*)(Bytes)>(g_base + at::television_of)(prop) == television;
+}
+// The lit panel the game itself has in front of a television, which no native finds. Null for none.
+Bytes panel_of(const Entity& entity)
+{
+    __try {
+        const Bytes television = prop_of(entity), all = *reinterpret_cast<Bytes*>(g_base + at::props);
+        const std::uint32_t mask = in<std::uint32_t>(all, 0x30);
+        for (std::uint32_t i = 0; television && i < in<std::uint32_t>(all, 12); ++i)
+            if (!(~in<std::uint32_t*>(all, 0x28)[i] & mask)) // else there is none in that place
+                if (const Bytes prop = in<Bytes>(all, 0) + static_cast<std::size_t>(i) * in<std::uint32_t>(all, 8); is_panel_of(prop, television))
+                    return prop;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return nullptr;
+}
+
+Bytes drawn_of(const Put& put) // null when it is gone, or not there to be drawn yet
+{
+    __try {
+        Bytes prop = prop_of(put.entity);
+        if (prop && put.theirs)
+            prop = is_panel_of(put.theirs, prop) ? put.theirs : nullptr;
+        return prop ? in<Bytes>(prop, 0x28) : nullptr;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return nullptr;
+    }
+}
+
+// Has the panel show the texture from its next frame on; again on each tick, for the game may make what it draws anew.
+// Null, or what went wrong in the last frame.
+const char* dress(const Put& put, void* texture)
+{
+    const Bytes drawn = drawn_of(put), view = in<Bytes>(texture, 0x28);
+    if (!view || in<void*>(view, 8) != texture)
+        return "the page's texture is not as expected";
+    AcquireSRWLockExclusive(&g_panels_lock);
+    auto panel = std::ranges::find(g_panels, put.entity, &Panel::entity);
+    if (panel == g_panels.end())
+        panel = g_panels.insert(panel, {put.entity, nullptr, nullptr, nullptr});
+    panel->drawn = drawn;
+    panel->view = view;
+    const char* const wrong = std::exchange(panel->wrong, nullptr);
+    ReleaseSRWLockExclusive(&g_panels_lock);
+    if (drawn && !is_ours(in<Bytes>(drawn, 0)))
+        in<Bytes>(drawn, 0) = table_for(in<Bytes>(drawn, 0));
+    return wrong;
+}
+void drop_copy(Bytes drawn)
+{
+    __try {
+        if (has_own(drawn))
+            reinterpret_cast<void (*)(Bytes)>(g_base + at::drop_own)(drawn);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+void undress(const Put& put)
+{
+    AcquireSRWLockExclusive(&g_panels_lock);
+    std::erase_if(g_panels, [&](const Panel& p) { return p.entity == put.entity; });
+    ReleaseSRWLockExclusive(&g_panels_lock);
+    const Bytes drawn = drawn_of(put);
+    if (!drawn || !is_ours(in<Bytes>(drawn, 0)))
+        return;
+    in<Bytes>(drawn, 0) = in<Bytes>(in<Bytes>(drawn, 0), -16);
+    drop_copy(drawn); // the game makes the next as it was before
+}
+
+void take_off(const Put& put)
+{
+    if (put.lit)
+        return undress(put);
+    for (int part = 0; part < 4; ++part)
+        call(at::bind, put.entity.a, put.entity.b, part, -1);
+}
+
+// The part of a model's record that says which of its materials take a picture. Null for none.
+Bytes picture_record(Bytes prop)
+{
+    for (Bytes node = in<Bytes>(prop, 0x20) ? in<Bytes>(in<Bytes>(prop, 0x20), 0x10) : nullptr; node; node = in<Bytes>(node, 8))
+        if (const Bytes record = in<Bytes>(node, 0); record && in<std::uintptr_t>(record, 0) == g_base + at::screen_record)
+            return record;
+    return nullptr;
+}
+
+struct Near {
+    float away;
+    Bytes prop;
+};
+int props_near(const float* at, float radius, Near* out, int most)
+{
+    int count = 0;
+    __try {
+        const Bytes all = *reinterpret_cast<Bytes*>(g_base + at::props);
+        const std::uint32_t mask = in<std::uint32_t>(all, 0x30);
+        for (std::uint32_t i = 0; i < in<std::uint32_t>(all, 12) && count < most; ++i) {
+            const Bytes prop = in<Bytes>(all, 0) + static_cast<std::size_t>(i) * in<std::uint32_t>(all, 8);
+            if (~in<std::uint32_t*>(all, 0x28)[i] & mask || prop[0x30] != 4)
+                continue;
+            const float* const place = &in<float>(prop, 0x70); // in its square of 32 metres
+            const float x = place[0] + 32.f * in<std::int16_t>(prop, 0x7C) - at[0], y = place[1] + 32.f * in<std::int16_t>(prop, 0x7E) - at[1], z = place[2] - at[2];
+            const float away = std::sqrt(x * x + y * y + z * z);
+            if (!(away <= radius) || !picture_record(prop))
+                continue;
+            const std::uint64_t model = in<std::uint64_t>(in<Bytes>(prop, 0x20), 0x60);
+            if (model != kLit[0] && model != kLit[1])
+                out[count++] = {away, prop};
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return count;
+}
+Entity name_of(Bytes prop)
+{
+    Entity out;
+    void* const lock = reinterpret_cast<void*>(g_base + at::natives_lock);
+    reinterpret_cast<void (*)(void*)>(g_base + at::enter_lock)(lock);
+    __try {
+        reinterpret_cast<void (*)(Bytes, Entity*, int)>(g_base + at::handle_of)(prop, &out, 2);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        out.a = out.b = 0;
+    }
+    reinterpret_cast<void (*)(void*)>(g_base + at::leave_lock)(lock);
+    return out;
+}
+
 // The glass of a television, from its model: the middle of its front, its tilt, width and height.
 bool fit(const Entity& entity, float (&out)[6])
 {
@@ -404,11 +625,10 @@ bool fit(const Entity& entity, float (&out)[6])
         if (!drawn)
             return false;
         int material = -1; // the record names those that take a picture, the screen's first
-        for (Bytes node = in<Bytes>(in<Bytes>(prop, 0x20), 0x10); node && material < 0; node = in<Bytes>(node, 8))
-            if (const Bytes record = in<Bytes>(node, 0); in<std::uintptr_t>(record, 0) == g_base + at::screen_record)
-                for (int i = 0; i < 8 && material < 0; ++i)
-                    if (record[0x18 + 16 * i + 2])
-                        material = record[0x18 + 16 * i];
+        if (const Bytes record = picture_record(prop))
+            for (int i = 0; i < 8 && material < 0; ++i)
+                if (record[0x18 + 16 * i + 2])
+                    material = record[0x18 + 16 * i];
         const Bytes mesh = **in<Bytes**>(in<Bytes>(drawn, 8), 0x50);
         const int count = in<std::uint16_t>(mesh, 0x10);
         for (int i = 0; material >= 0 && i < count; ++i) {
@@ -448,17 +668,18 @@ struct Screen {
     std::uint32_t name = 0;
     int slot = -1;
     void *loaded = nullptr, *texture = nullptr; // the loader's, and ours, which stands in its place
+    void* light = nullptr;                    // the same picture for the lit panels, once it is on one
     enum { asked, live, broken } now = asked;
     std::uint32_t shown = 0;
     int cursor_x = -1, cursor_y = -1; // as drawn
     std::vector<Target> targets;
     std::vector<Put> puts;
+    const char* wrong = nullptr; // with a lit panel, as last said
 
     ~Screen()
     {
         for (const Put& p : puts)
-            for (int part = 0; part < 4; ++part)
-                call(at::bind, p.entity.a, p.entity.b, part, -1);
+            take_off(p);
         for (const Target& t : targets) {
             call(at::deallocate, t.id);
             if (t.slot >= 0)
@@ -469,6 +690,8 @@ struct Screen {
                 *place = loaded; // the loader drops its own
             g_leaving.emplace_back(texture, GetTickCount64());
         }
+        if (light)
+            g_leaving.emplace_back(light, GetTickCount64());
         if (slot >= 0)
             let_go(slot);
         if (block)
@@ -502,7 +725,7 @@ void prepare(const std::string& name, Screen& s)
         return;
     }
     const std::vector<unsigned char> black(screen_bytes(s.width, s.height));
-    void* const ours = make_texture(s.width, s.height, black.data());
+    void* const ours = make_texture(s.width, s.height, kFlat, black.data());
     if (const char* const wrong = ours ? fill(ours, black.data(), s.width, s.height, -1, 0) : "the game made none") {
         say("%s: no texture to write into: %s: nothing will show", name.c_str(), wrong);
         if (ours)
@@ -525,7 +748,10 @@ void take_newest(const char* name, Screen& s)
         latest = s.block->latest;
         s.block->held = (latest & 3) + 1;
     } while (s.block->latest != latest); // the browser may have moved on before it saw the hold
-    const char* const wrong = fill(s.texture, screen_picture(s.block, s.width, s.height, latest & 3), s.width, s.height, x, y);
+    const unsigned char* const picture = screen_picture(s.block, s.width, s.height, latest & 3);
+    const char* wrong = fill(s.texture, picture, s.width, s.height, x, y);
+    if (!wrong && s.light)
+        wrong = fill(s.light, picture, s.width, s.height, x, y);
     s.block->held = 0;
     if (wrong) {
         say("%s: its texture could not be filled: %s", name, wrong);
@@ -623,13 +849,28 @@ void screen_tick(const char* name)
         prepare(name, *s);
     if (s->now != Screen::live)
         return;
+    const char* wrong = nullptr;
+    const bool lit = std::ranges::any_of(s->puts, &Put::lit);
+    if (lit && !s->light) {
+        const std::vector<unsigned char> black(screen_bytes(s->width, s->height));
+        s->light = make_texture(s->width, s->height, kLight, black.data());
+        s->cursor_x = -2; // so that it gets the picture there is
+        if (!s->light)
+            wrong = "the game made no texture for it";
+    }
     take_newest(name, *s);
+    for (const Put& p : s->puts)
+        if (const char* const now = p.lit && s->light ? dress(p, s->light) : nullptr)
+            wrong = now;
+    if (wrong && wrong != s->wrong)
+        say("%s: a lit panel cannot show it: %s", name, wrong);
+    s->wrong = wrong;
     if (!s->shown || s->targets.empty())
         return;
     const int before = *reinterpret_cast<const int*>(g_base + at::render_id);
     for (const Target& t : s->targets) {
         call(at::draw_on, t.id);
-        draw(*s, t.area, t.light);
+        draw(*s, t.area, kOnProps);
     }
     call(at::draw_on, before);
 }
@@ -647,7 +888,14 @@ EXPORT int __cdecl x3cef_screen_put(const char* name, const void* entity, const 
     if (put.entity == Entity{})
         return 0;
     const std::uint64_t model = call(at::model, put.entity.a, put.entity.b);
-    const int light = std::ranges::find(kLit, model) != std::end(kLit) ? 255 : kOnProps;
+    for (const auto& [_, other] : g_screens) // it shows one page at a time; the new one takes the place of the old
+        std::erase_if(other->puts, [&](const Put& p) { return p.entity == put.entity; });
+    put.theirs = panel_of(put.entity);
+    if (put.theirs || std::ranges::find(kLit, model) != std::end(kLit)) {
+        put.lit = true;
+        s->puts.push_back(put);
+        return 2;
+    }
     if (area) {
         put.area = {area[0], area[1], area[2], area[3]};
     } else {
@@ -655,10 +903,10 @@ EXPORT int __cdecl x3cef_screen_put(const char* name, const void* entity, const 
             if (known == model)
                 put.area = part;
     }
-    auto target = std::find_if(s->targets.begin(), s->targets.end(), [&](const Target& t) { return t.area == put.area && t.light == light; });
+    auto target = std::find_if(s->targets.begin(), s->targets.end(), [&](const Target& t) { return t.area == put.area; });
     if (target == s->targets.end()) {
         // A part's target is larger by as much, so that the page keeps its size on it.
-        const Target made = new_target(put.area, light, static_cast<int>(s->width / std::max(put.area.w, 0.1f)), static_cast<int>(s->height / std::max(put.area.h, 0.1f)));
+        const Target made = new_target(put.area, static_cast<int>(s->width / std::max(put.area.w, 0.1f)), static_cast<int>(s->height / std::max(put.area.h, 0.1f)));
         if (made.id == -1) {
             say("%s: the game has no render target left", name);
             return 0;
@@ -668,7 +916,6 @@ EXPORT int __cdecl x3cef_screen_put(const char* name, const void* entity, const 
     }
     for (int part = 0; part < 4; ++part) // which of its parts a model shows is not told; the others are ignored
         call(at::bind, put.entity.a, put.entity.b, part, target->id);
-    std::erase_if(s->puts, [&](const Put& p) { return p.entity == put.entity; });
     s->puts.push_back(put);
     return 1;
 }
@@ -685,8 +932,7 @@ EXPORT int __cdecl x3cef_screen_take(const char* name, const void* entity)
     return std::erase_if(s->puts, [&](const Put& p) {
                if (entity && p.entity != one)
                    return false;
-               for (int part = 0; part < 4; ++part)
-                   call(at::bind, p.entity.a, p.entity.b, part, -1);
+               take_off(p);
                return true;
            }) != 0;
 }
@@ -702,6 +948,20 @@ EXPORT int __cdecl x3cef_screen_fit(const void* entity, float* out)
         return 0;
     std::memcpy(out, values, sizeof values);
     return 1;
+}
+
+EXPORT int __cdecl x3cef_screens_near(const float* at, float radius, void* entities, int most)
+{
+    if (!screens_start() || !at || !entities || most <= 0)
+        return 0;
+    Near all[256];
+    const int found = props_near(at, radius, all, static_cast<int>(std::size(all)));
+    std::sort(all, all + found, [](const Near& a, const Near& b) { return a.away < b.away; });
+    int count = 0;
+    for (int i = 0; i < found && count < most; ++i)
+        if (const Entity one = name_of(all[i].prop); one != Entity{})
+            std::memcpy(static_cast<Entity*>(entities) + count++, &one, sizeof one);
+    return count;
 }
 
 EXPORT int __cdecl x3cef_screen_draw(const char* name, float x, float y, float width, float height)
