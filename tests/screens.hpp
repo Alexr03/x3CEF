@@ -84,6 +84,9 @@ void put_on(Frame* f)
     id == -1 ? static_cast<void>(g_bound.erase(f->in[0] * 4 + f->in[2])) : static_cast<void>(g_bound[f->in[0] * 4 + f->in[2]] = id);
 }
 void draw_on(Frame* f) { render_id() = static_cast<int>(f->in[0]); }
+int g_hour = 23;
+void hour(Frame* f) { f->out[0] = g_hour; }
+void minute(Frame* f) { f->out[0] = 30; }
 void sprite(Frame* f)
 {
     CHECK(f->count == 15 && f->in[0] == g_key && f->in[1] == g_name);
@@ -288,7 +291,7 @@ static void screens(const std::function<bool(const std::function<bool()>&, int)>
     g_game = static_cast<char*>(VirtualAlloc(nullptr, 0xB06D000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE));
     CHECK(g_game);
     *reinterpret_cast<void**>(g_game + 0x78D5450) = g_game;
-    stand_in(0x3C052D0, &allocate), stand_in(0x3C06EF0, &deallocate), stand_in(0x3C17F90, &put_on), stand_in(0x44C3F40, &draw_on), stand_in(0x3C07B10, &sprite), stand_in(0x3C0A460, &model);
+    stand_in(0x3C052D0, &allocate), stand_in(0x3C06EF0, &deallocate), stand_in(0x3C17F90, &put_on), stand_in(0x44C3F40, &draw_on), stand_in(0x3C07B10, &sprite), stand_in(0x3C0A460, &model), stand_in(0x3CD0E10, &hour), stand_in(0x3CD0E60, &minute);
     stand_in(0x274DD60, &request), stand_in(0x274E030, &ready), stand_in(0x274E0A0, &failed), stand_in(0x274D7F0, &release);
     stand_in(0x3C2B660, &lookup), stand_in(0x5121690, &lock), stand_in(0x4E8ABE0, &unlock);
     stand_in(0x5204E60, &make), stand_in(0x4FB0380, &drop), stand_in(0x3B530, &dictionary_at), stand_in(0x4B40, &enter), stand_in(0x4D9DAB0, &leave);
@@ -348,6 +351,8 @@ static void screens(const std::function<bool(const std::function<bool()>&, int)>
         const std::size_t targets = g_targets.size();
         CHECK(x3cef_screen_put("screen", left, nullptr) && g_targets.size() == targets && go_on([&] { return shows(0) == view; }) && shows(1) == 5 && shows(0) == view && g_light_memory == g_memory);
         CHECK(x3cef_screen_put("screen", right, nullptr) && go_on([&] { return shows(1) == view; }) && g_own[1].places[0] == 5 && g_shared.places[1] == 5 && g_own[1].light[1] == 2.5f && g_shared.light[1] == 1);
+        for (const auto [now, light] : {std::pair(12, 7.5f), std::pair(7, 2.5f * std::sqrt(3.0f)), std::pair(23, 2.5f)}) // more by day, half way there at 7:30
+            CHECK((g_hour = now, go_on([&] { return shows(1) == view && std::abs(g_own[1].light[1] - light) < 0.001f; })));
         g_drawn[0][0x127] = 0, g_own[0] = {}, write(g_drawn[0], 0, &g_table[2]); // the game made it anew
         CHECK(go_on([&] { return shows(0) == view; }));
         // Another page on it: the one it had is no longer its own to take off

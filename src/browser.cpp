@@ -708,15 +708,23 @@ public:
         if (!on)
             browser_->GetHost()->SendMouseMoveEvent(CefMouseEvent(), true);
     }
+    void mute(bool on)
+    {
+        muted_ = on;
+        if (browser_)
+            browser_->GetHost()->SetAudioMuted(on);
+    }
     CefRefPtr<CefBrowserHost> host() const { return browser_ ? browser_->GetHost() : nullptr; }
 
     void OnAfterCreated(CefRefPtr<CefBrowser> browser) override
     {
         browser_ = browser;
         if (closed_)
-            close();
-        else if (focused_)
+            return close();
+        if (focused_)
             focus(true);
+        if (muted_)
+            mute(true);
     }
     // There is no room for a second window: what the player opens in one comes here.
     bool OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, int, const CefString& url, const CefString&, cef_window_open_disposition_t, bool clicked, const CefPopupFeatures&,
@@ -794,7 +802,7 @@ private:
     std::vector<std::string> waiting_;
     std::uint32_t painted_ = GetTickCount() & 0xFFFFFF; // not a count an earlier browser has left there
     int ended_ = 0;
-    bool loaded_ = false, closed_ = false, focused_ = false;
+    bool loaded_ = false, closed_ = false, focused_ = false, muted_ = false;
     IMPLEMENT_REFCOUNTING(Screen);
 };
 
@@ -874,6 +882,10 @@ public:
             break;
         }
         case Kind::order: run("x3.order(" + quoted(mod) + "," + std::to_string(m.number(1)) + ")"); break;
+        case Kind::mute:
+            if (const auto found = screens_.find(mod); found != screens_.end())
+                found->second->mute(m.number(1) != 0);
+            break;
         case Kind::message: {
             // Read and written again: only a JSON value ever becomes part of a script.
             const CefRefPtr<CefValue> value = CefParseJSON(m.text(1), JSON_PARSER_RFC);

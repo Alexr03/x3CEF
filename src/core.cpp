@@ -26,7 +26,7 @@ struct Mod {
     std::string folder, page; // UTF-8; the page is a file in the folder, or an address
     int flags = 0, z = 0;
     int screen = 0, width = 0, height = 0; // a screen in the world: its number and size
-    bool keep_input = false;
+    bool keep_input = false, muted = false;
     std::map<std::string, std::pair<Callback, void*>> callbacks;
     std::deque<Call> calls; // waiting for x3cef_poll
 };
@@ -206,6 +206,8 @@ void clean_up(Browser& browser)
         mod.calls.clear();
         if (!mod.page.empty())
             to_browser(page_message(name, mod));
+            if (mod.muted)
+                to_browser(wire(Kind::mute, name, 1));
     }
     g_focus.clear(); // a page that starts afresh does not know it was open
     apply_focus();
@@ -374,6 +376,8 @@ static int add_page(HMODULE caller, const char* name, const char* path, int flag
     if (screen && std::erase_if(g_focus, [&](const Focus& f) { return f.mod == name; }))
         apply_focus();
     to_browser(page_message(name, mod));
+    if (mod.muted)
+        to_browser(wire(Kind::mute, std::string(name), 1));
     say("%s: %s %s%s%s", name, screen ? "screen" : "page", folder.c_str(), page.c_str(), flags & kNetwork ? ", with network" : "");
     return 1;
 }
@@ -502,6 +506,19 @@ EXPORT int __cdecl x3cef_zindex(const char* name, int z)
         return 0;
     mod->z = z;
     to_browser(wire(Kind::order, std::string(name), z));
+    return 1;
+}
+
+EXPORT int __cdecl x3cef_screen_mute(const char* name, int on)
+{
+    std::lock_guard held(g_lock);
+    Mod* const mod = find(name);
+    if (!mod || !mod->screen)
+        return 0;
+    if (mod->muted != (on != 0)) {
+        mod->muted = on != 0;
+        to_browser(wire(Kind::mute, std::string(name), mod->muted));
+    }
     return 1;
 }
 

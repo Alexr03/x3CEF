@@ -159,6 +159,14 @@ static inline int x3cef_screens_near(const float at[3], float radius, void* enti
     return f ? ((int(__cdecl*)(const float*, float, void*, int))f)(at, radius, entities, most) : 0;
 }
 
+/* Silences the screen's page, or lets it be heard again: a page is as loud from across a room as from close by, so do
+ * this by how far the player is. */
+static inline int x3cef_screen_mute(const char* name, int on)
+{
+    FARPROC f = x3cef_export_("x3cef_screen_mute");
+    return f ? ((int(__cdecl*)(const char*, int))f)(name, on) : 0;
+}
+
 /* Takes it off the prop again, or off all of them with NULL. */
 static inline int x3cef_screen_take(const char* name, const void* entity)
 {

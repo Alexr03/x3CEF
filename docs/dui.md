@@ -95,6 +95,8 @@ parts came out grey.
 **Its light.** With the same material a panel put up by a script comes out far dimmer than one of the map's; why is not
 known. `emissiveMultiplier` (`0x5EEBED48`) is set to 2.5 on the first and 0.1 on the second, so that a white page is about as
 bright on both and its text can be read (judged from pictures, in the Rusty Anchor at 23:00).
+By day the game's exposure makes those far too dark, so from 08:00 to 18:00 they are 3 and 8 times as much, with an hour's
+change on either side (pictures at 5, 6, 7, 8, 13, 18, 19 and 20 in the same bar).
 
 **The game's own televisions.** `GET_CLOSEST_OBJECT_OF_TYPE` finds no prop that is part of the map, so
 `x3cef_screens_near` goes through the game's list of props (`0xABBE7E0`) for models that take a picture. A panel of the map

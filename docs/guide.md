@@ -90,6 +90,8 @@ back. The game still varies that panel's light with the show, so the page bright
 glass, which `x3cef_screen_fit(&tv, fit)` measures, put the screen on the panel and take it off the television. The fit is 0
 until the television has been in view, so ask again each tick. `stand_panel` in `research/screentest` does the sums.
 
+A page is as loud from across the room as from close by: `x3cef_screen_mute("mymod-tv", 1)` when the player walks away.
+
 One screen can be on many props, and with `X3CEF_NETWORK` it can be a web site. `docs/dui.md` has which models work.
 
 `x3cef_focus("mymod-tv", 1, 1)` gives it the keyboard and the mouse, with a cursor on the screen itself, until the player

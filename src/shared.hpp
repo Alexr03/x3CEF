@@ -51,6 +51,7 @@ enum class Kind : char {
     page = 'P',     // mod, folder, file or address, flags, z; for a screen in the world its number, width, height
     remove = 'R',   // mod
     order = 'Z',    // mod, z
+    mute = 'U',     // a screen's name, on
     message = 'M',  // mod, JSON
     answer = 'A',   // call, status, JSON
     focus = 'F',    // mod or "", keyboard, cursor

@@ -418,6 +418,10 @@ void script()
             call(native::set_clock, 23, 0, 0, 0);
             call(native::travel, 0, Vector{-2257.1f, -5272.5f, 3.9f, 0}, 3.57f, 1, 1, 1, 0, 0, 1);
             answer("to the Rusty Anchor, at 23:00");
+        } else if (asked.starts_with("hour ")) {
+            const int hour = std::clamp(std::atoi(asked.c_str() + 5), 0, 23);
+            call(native::set_clock, hour, 0, 0, 0);
+            answer("it is " + std::to_string(hour) + ":00");
         } else if (asked == "theirs" && !g_pages.empty()) { // the second page on the screens already there too, or off them again
             static std::vector<Entity> theirs;
             for (const Entity& panel : theirs)
@@ -464,7 +468,7 @@ void script()
             show_pages();
             answer(std::to_string(g_pages.size()) + (g_pages.size() == 1 ? " page on " : " pages on ") + std::to_string(g_row.size()) + " televisions");
         } else if (!asked.empty()) {
-            answer("x3cef_screentest, then 1, 2, an address (https://...), turn, bar, theirs or off");
+            answer("x3cef_screentest, then 1, 2, an address (https://...), turn, bar, hour 13, theirs or off");
         }
         for (const std::string& page : g_pages)
             x3cef_poll(page.c_str());

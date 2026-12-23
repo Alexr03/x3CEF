@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <map>
@@ -22,7 +23,7 @@ constexpr std::uint32_t kImageSize = 0xB06D000, kBuild = 1794606036; // 1.0.2.1
 
 // Handlers of script natives, and functions of the game's. RVAs.
 namespace at {
-constexpr std::uint32_t allocate = 0x3C052D0, deallocate = 0x3C06EF0, bind = 0x3C17F90, draw_on = 0x44C3F40, sprite = 0x3C07B10, model = 0x3C0A460;
+constexpr std::uint32_t allocate = 0x3C052D0, deallocate = 0x3C06EF0, bind = 0x3C17F90, draw_on = 0x44C3F40, sprite = 0x3C07B10, model = 0x3C0A460, clock_hours = 0x3CD0E10, clock_minutes = 0x3CD0E60;
 constexpr std::uint32_t natives_lock = 0xAAD44E0, leave_lock = 0x4D9DAB0;
 constexpr std::uint32_t targets_lock = 0x7663CC0, enter_lock = 0x4B40, only_slot = 0x765F6A8, next_slot = 0x765F6AA; // render targets
 constexpr std::uint32_t render_id = 0x9E24988;                                                           // what draw_on set last
@@ -133,7 +134,7 @@ std::uint64_t cell(T value)
 template <class... A>
 std::uint64_t call(std::uint32_t handler, A... arguments)
 {
-    alignas(32) std::uint64_t cells[] = {cell(arguments)...}; // some handlers move them 32 bytes at a time
+    alignas(32) std::uint64_t cells[sizeof...(arguments) + 1] = {cell(arguments)...}; // some handlers move them 32 bytes at a time
     alignas(32) std::uint64_t results[16]{};
     static int faults = 0;
     if (!run(handler, cells, static_cast<int>(sizeof...(arguments)), results) && ++faults < 20)
@@ -420,6 +421,17 @@ auto& g_panels = *new std::vector<Panel>;
 // same in its material; with these a white page is as bright on both, by eye, and its text still there to read.
 constexpr float kScriptsLight = 2.5f, kMapsLight = 0.1f;
 
+// By day the game's eye is set for the sun, and those are too dark: this many times as much, by eye in the same bar.
+// shortcut: by the clock, not by how bright it is where the panel hangs; a dark room by day gets a panel that glares.
+constexpr float kScriptsDay = 3, kMapsDay = 8;
+std::atomic<float> g_day = 0; // 0 by night, 1 by day
+
+float day_at(int hour, int minute)
+{
+    const float at = hour + minute / 60.0f;
+    return std::clamp(std::min(at - 7, 19 - at), 0.0f, 1.0f);
+}
+
 // Puts the page in what is drawn in this frame. Null, or what is wrong.
 const char* put_in(Bytes drawn, Bytes view, float light)
 {
@@ -457,7 +469,9 @@ std::uint64_t remake(Bytes drawn, void* entity, void* c, void* d)
     ReleaseSRWLockShared(&g_panels_lock);
     const Bytes games = in<Bytes>(in<Bytes>(drawn, 0), -16);
     const std::uint64_t out = reinterpret_cast<Remake*>(games)[kRemake](drawn, entity, c, d);
-    if (const char* const wrong = view ? put_in(drawn, view, reinterpret_cast<std::uintptr_t>(games) == g_base + at::fixed_panel ? kMapsLight : kScriptsLight) : nullptr) {
+    const bool maps = reinterpret_cast<std::uintptr_t>(games) == g_base + at::fixed_panel;
+    const float day = g_day;
+    if (const char* const wrong = view ? put_in(drawn, view, maps ? kMapsLight * std::pow(kMapsDay, day) : kScriptsLight * std::pow(kScriptsDay, day)) : nullptr) {
         AcquireSRWLockExclusive(&g_panels_lock);
         if (const auto found = std::ranges::find_if(g_panels, one); found != g_panels.end())
             found->wrong = wrong;
@@ -631,10 +645,19 @@ bool fit(const Entity& entity, float (&out)[6])
                     material = record[0x18 + 16 * i];
         const Bytes mesh = **in<Bytes**>(in<Bytes>(drawn, 8), 0x50);
         const int count = in<std::uint16_t>(mesh, 0x10);
-        for (int i = 0; material >= 0 && i < count; ++i) {
-            if (in<std::uint16_t*>(mesh, 0x20)[i] != material)
-                continue;
-            const float* const box = in<float*>(mesh, 0x18) + 8 * (i + (count > 1)), *const low = box, *const high = box + 4; // the first is all of it
+        const float* const boxes = in<float*>(mesh, 0x18) + (count > 1 ? 8 : 0); // the first is all of it
+        int glass = -1;
+        for (int i = 0; material >= 0 && i < count && glass < 0; ++i)
+            if (in<std::uint16_t*>(mesh, 0x20)[i] == material)
+                glass = i;
+        // prop_am_tv_04a's record names a material no part of it has: its glass is then the flat part shaped like a picture
+        for (int i = 0; material >= 0 && glass < 0 && i < count; ++i) {
+            const float *const low = boxes + 8 * i, *const high = low + 4, wide = high[0] - low[0], tall = high[2] - low[2];
+            if (high[1] - low[1] < 0.01f && wide > 0.3f && wide > 1.2f * tall && wide < 2.5f * tall)
+                glass = i;
+        }
+        if (glass >= 0) {
+            const float *const low = boxes + 8 * glass, *const high = low + 4;
             const float deep = high[1] - low[1], tall = high[2] - low[2];
             // shortcut: a box does not tell which way it leans, and every leaning one seen hangs from a ceiling, facing down
             const float tilt = deep > 0.01f ? std::atan2(deep, tall) : 0;
@@ -851,6 +874,8 @@ void screen_tick(const char* name)
         return;
     const char* wrong = nullptr;
     const bool lit = std::ranges::any_of(s->puts, &Put::lit);
+    if (lit)
+        g_day = day_at(static_cast<int>(call(at::clock_hours)), static_cast<int>(call(at::clock_minutes)));
     if (lit && !s->light) {
         const std::vector<unsigned char> black(screen_bytes(s->width, s->height));
         s->light = make_texture(s->width, s->height, kLight, black.data());
